@@ -122,7 +122,10 @@ class SerialWorker:
             time.sleep(0.05)
 
     def _push_to_queue(self, item: HandTelemetry) -> None:
-        """Inserts in the queue and and removes the oldest item IF FULL"""
+        """"Forward the sample to the logger and the UI queue"""
+        if self.on_sample is not None:
+            self.on_sample(item)
+                           
         if self.data_queue.full():
             try:
                 _ = self.data_queue.get_nowait()
