@@ -12,6 +12,7 @@ class SerialConfig:
     timeout_s: float = 0.1
 
 
+@dataclass(frozen=True)
 class BleConfig:
     device_name: str = "HAND_SENSOR"
     service_uuid: str = "00000000-cc7a-482a-984a-7f2ed5b3e58f"
