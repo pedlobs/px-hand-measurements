@@ -4,7 +4,8 @@ from datetime import datetime
 from pathlib import Path
 import threading
 import time
-from typing import Callable, Optional
+from collections.abc import Callable
+from typing import ClassVar
 
 from openpyxl import Workbook, load_workbook
 
@@ -13,26 +14,26 @@ from src.models.telemetry import HandTelemetry, TrialMetadata
 
 
 class DataLoggerService:
-    HEADERS = [
+    HEADERS: ClassVar[tuple[str, ...]] = (
         "Timestamp", "Name", "DOB", "Age", "Description",
         "Movement", "Finger", "C0", "C1", "C2", "C3",
-    ]
+    )
 
     def __init__(self, config: LoggingConfig) -> None:
-        self._config = config
-        self._current_file: Optional[Path] = None
-        self._lock = threading.Lock()
-        self._is_capturing = False
+        self._config: LoggingConfig = config
+        self._current_file: Path | None = None
+        self._lock: threading.Lock = threading.Lock()
+        self._is_capturing: bool = False
 
     @property
-    def current_file(self) -> Optional[Path]:
+    def current_file(self) -> Path | None:
         return self._current_file
 
     @property
     def is_capturing(self) -> bool:
         return self._is_capturing
 
-    def create_session_workbook(self, target_dir: Optional[Path] = None) -> Path:
+    def create_session_workbook(self, target_dir: Path | None = None) -> Path:
         base_dir = target_dir or Path(self._config.data_dir)
         base_dir.mkdir(parents=True, exist_ok=True)
 
@@ -52,8 +53,8 @@ class DataLoggerService:
         self,
         metadata: TrialMetadata,
         sample_provider: Callable[[], HandTelemetry],
-        on_progress: Optional[Callable[[int, int], None]] = None,
-        on_complete: Optional[Callable[[bool, str], None]] = None,
+        on_progress: Callable[[int, int], None] | None = None,
+        on_complete: Callable[[bool, str], None] | None = None,
     ) -> bool:
         if self._current_file is None or not self._current_file.exists():
             if on_complete:
@@ -77,8 +78,8 @@ class DataLoggerService:
         self,
         metadata: TrialMetadata,
         sample_provider: Callable[[], HandTelemetry],
-        on_progress: Optional[Callable[[int, int], None]],
-        on_complete: Optional[Callable[[bool, str], None]],
+        on_progress: Callable[[int, int], None] | None,
+        on_complete: Callable[[bool, str], None] | None,
     ) -> None:
         total = self._config.capture_samples
         try:

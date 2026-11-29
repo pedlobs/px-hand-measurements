@@ -5,9 +5,9 @@ import math
 import queue
 import threading
 import time
-from typing import List, Optional
 import serial
 import serial.tools.list_ports
+from typing import cast
 
 from src.config import HardwareConfig, SerialConfig
 from src.models.telemetry import HandTelemetry
@@ -18,21 +18,21 @@ class SerialWorker:
 
     def __init__(
         self,
-        data_queue: queue.Queue,
+        data_queue: queue.Queue[HandTelemetry],
         serial_config: SerialConfig = SerialConfig(),
         hw_config: HardwareConfig = HardwareConfig(),
-    ):
-        self.data_queue = data_queue
-        self._serial_config = serial_config
-        self._hw_config = hw_config
+    ) -> None:
+        self.data_queue: queue.Queue[HandTelemetry]= data_queue
+        self._serial_config : SerialConfig = serial_config
+        self._hw_config : HardwareConfig = hw_config
 
-        self._serial: Optional[serial.Serial] = None
-        self._running = False
-        self._simulating = False
-        self._thread: Optional[threading.Thread] = None
+        self._serial: serial.Serial | None = None
+        self._running: bool = False
+        self._simulating: bool = False
+        self._thread: threading.Thread | None = None
 
     @staticmethod
-    def list_available_ports() -> List[str]:
+    def list_available_ports() -> list[str]:
         """REturns the availables ports"""
         ports = serial.tools.list_ports.comports()
         return [port.device for port in ports]
@@ -102,8 +102,8 @@ class SerialWorker:
 
         while self._running and self._simulating:
             elapsed = time.time() - t0
-            sensors = []
-            leds = []
+            sensors: list[int] = []
+            leds: list[bool] = []
             for i in range(self._hw_config.num_sensors):
                 val = int((math.sin(elapsed * 2.0 + i) + 1.0) * (max_adc / 2))
                 sensors.append(val)
@@ -122,12 +122,12 @@ class SerialWorker:
         """Inserts in the queue and and removes the oldest item IF FULL"""
         if self.data_queue.full():
             try:
-                self.data_queue.get_nowait()
+                _ = self.data_queue.get_nowait()
             except queue.Empty:
                 pass
         self.data_queue.put_nowait(item)
 
-    def _parse_line(self, line: str) -> Optional[HandTelemetry]:
+    def _parse_line(self, line: str) -> HandTelemetry | None:
         """PArses a JSON or CSV line received vua UART"""
         num_s = self._hw_config.num_sensors
         num_l = self._hw_config.num_leds
@@ -135,16 +135,31 @@ class SerialWorker:
 
         if line.startswith("{") and line.endswith("}"):
             try:
-                data = json.loads(line)
-                raw_s = data.get("s") or data.get("sensors", [])
-                raw_l = data.get("l") or data.get("leds", [])
+                loaded: object = cast(object, json.loads(line))
+                if not isinstance(loaded, dict):
+                    return None
+                data: dict[str, object] = cast(dict[str, object], loaded)
 
-                sensors = [int(x) for x in raw_s[:num_s]]
+                raw_s_val: object = data.get("s") or data.get("sensors") or []
+                raw_l_val: object = data.get("l") or data.get("leds") or []
+
+                raw_s: list[object] = (
+                    list(cast(list[object], raw_s_val))
+                    if isinstance(raw_s_val, list)
+                    else []
+                )
+                raw_l: list[object] = (
+                    list(cast(list[object], raw_l_val))
+                    if isinstance(raw_l_val, list)
+                    else []
+                )
+
+                sensors: list[int] = [int(str(x)) for x in raw_s[:num_s]]
                 while len(sensors) < num_s:
                     sensors.append(0)
 
                 if raw_l:
-                    leds = [bool(int(x)) for x in raw_l[:num_l]]
+                    leds: list[bool] = [bool(int(str(x))) for x in raw_l[:num_l]]
                 else:
                     leds = [val >= threshold for val in sensors]
 

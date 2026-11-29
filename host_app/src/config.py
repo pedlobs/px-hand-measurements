@@ -1,13 +1,12 @@
 """Global configuration module for the PX-HAND Host Application"""
 
 from dataclasses import dataclass, field
-from typing import Tuple
 
 
 @dataclass(frozen=True)
 class SerialConfig:
     default_baudrate: int = 115200
-    baudrate_options: Tuple[int, ...] = (
+    baudrate_options: tuple[int, ...] = (
         9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600
     )
     timeout_s: float = 0.1
@@ -36,8 +35,8 @@ class LoggingConfig:
     merged_output_filename: str = "merged_stats.csv"
     capture_samples: int = 10
     capture_interval_s: float = 0.02
-    movements: Tuple[str, ...] = ("Lateral Ulnar", "Lateral Radial", "Dorsal", "Volar", "Rotacional", "Push", "Pull")
-    fingers: Tuple[str, ...] = ("Thumb", "Index", "Middle", "Ring", "Pinky").
+    movements: tuple[str, ...] = ("Lateral Ulnar", "Lateral Radial", "Dorsal", "Volar", "Rotacional", "Push", "Pull")
+    fingers: tuple[str, ...] = ("Thumb", "Index", "Middle", "Ring", "Pinky")
 
 
 @dataclass(frozen=True)

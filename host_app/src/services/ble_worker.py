@@ -4,7 +4,7 @@ import asyncio
 import queue
 import struct
 import threading
-from typing import Callable, List, Optional, Tuple
+from collections.abc import Callable
 
 from bleak import BleakClient, BleakScanner
 from bleak.backends.characteristic import BleakGATTCharacteristic
@@ -18,39 +18,39 @@ class BleWorker:
 
     def __init__(
         self,
-        data_queue: queue.Queue,
-        ble_config: BleConfig = BleConfig(),
-        hw_config: HardwareConfig = HardwareConfig(),
-        on_status_change: Optional[Callable[[bool, str], None]] = None,
+        data_queue: queue.Queue[HandTelemetry],
+        ble_config: BleConfig | None = None,
+        hw_config: HardwareConfig | None = None,
+        on_status_change: Callable[[bool, str], None] | None = None,
     ) -> None:
-        self.data_queue = data_queue
-        self._ble_config = ble_config
-        self._hw_config = hw_config
-        self._on_status_change = on_status_change
-        self._running = False
-        self._thread: Optional[threading.Thread] = None
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._stop_event: Optional[asyncio.Event] = None
-        self._client: Optional[BleakClient] = None
+        self.data_queue: queue.Queue[HandTelemetry] = data_queue
+        self._ble_config: BleConfig = ble_config or BleConfig()
+        self._hw_config: HardwareConfig  = hw_config or HardwareConfig()
+        self._on_status_change: Callable[[bool, str], None] | None = on_status_change
+        self._running: bool = False
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None= None
+        self._stop_event: asyncio.Event | None= None
+        self._client: BleakClient | None= None
 
     @property
     def is_connected(self) -> bool:
         return bool(self._client and self._client.is_connected)
 
     @staticmethod
-    def scan_devices(timeout: float = 5.0) -> List[Tuple[str, str]]:
+    def scan_devices(timeout: float = 5.0) -> list[tuple[str, str]]:
         """
         Synchronous helper to list nearby BLE devices as (name, address) tuples.
         Can be called from a background thread to populate a UI combobox.
         """
 
-        async def _scan() -> List[Tuple[str, str]]:
+        async def _scan() -> list[tuple[str, str]]:
             devices = await BleakScanner.discover(timeout=timeout)
             return [(d.name or "Unknown", d.address) for d in devices if d.name]
 
         return asyncio.run(_scan())
 
-    def connect(self, address_or_name: Optional[str] = None) -> None:
+    def connect(self, address_or_name: str | None = None) -> None:
         """Starts the background BLE thread and connects to STM32WB55"""
         self.disconnect()
         target = address_or_name or self._ble_config.device_name
@@ -66,7 +66,7 @@ class BleWorker:
         """Signals the async loop to stop and closes the BLE connection safely"""
         self._running = False
         if self._loop and self._stop_event and self._loop.is_running():
-            self._loop.call_soon_threadsafe(self._stop_event.set)
+            _ = self._loop.call_soon_threadsafe(self._stop_event.set)
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=3.0)
         self._thread = None
@@ -78,7 +78,7 @@ class BleWorker:
         if not (self._loop and self._loop.is_running() and self.is_connected):
             return False
 
-        asyncio.run_coroutine_threadsafe(self._async_read_once(), self._loop)
+        _ = asyncio.run_coroutine_threadsafe(self._async_read_once(), self._loop)
         return True
 
     def _run_async_loop(self, target: str) -> None:
@@ -129,7 +129,7 @@ class BleWorker:
                 )
 
                 if self._stop_event:
-                    await self._stop_event.wait()
+                    _ = await self._stop_event.wait()
 
                 if client.is_connected:
                     await client.stop_notify(self._ble_config.force_char_uuid)
@@ -162,7 +162,7 @@ class BleWorker:
         if telemetry:
             self._push_to_queue(telemetry)
 
-    def _parse_payload(self, payload: bytes) -> Optional[HandTelemetry]:
+    def _parse_payload(self, payload: bytes) -> HandTelemetry | None:
         """Unpacks 8 bytes (Little-endian, 4 x uint16) into a HandTelemetry object."""
         if len(payload) != self._ble_config.payload_size_bytes:
             return None
@@ -189,7 +189,7 @@ class BleWorker:
         """Inserts in the queue and removes the oldest item if full"""
         if self.data_queue.full():
             try:
-                self.data_queue.get_nowait()
+                _ = self.data_queue.get_nowait()
             except queue.Empty:
                 pass
         self.data_queue.put_nowait(item)
