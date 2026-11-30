@@ -3,7 +3,6 @@
 from pathlib import Path
 import pandas as pd
 from typing import ClassVar
-
 from src.config import LoggingConfig
 
 

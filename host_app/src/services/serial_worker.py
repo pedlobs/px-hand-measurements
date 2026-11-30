@@ -19,12 +19,12 @@ class SerialWorker:
     def __init__(
         self,
         data_queue: queue.Queue[HandTelemetry],
-        serial_config: SerialConfig = SerialConfig(),
-        hw_config: HardwareConfig = HardwareConfig(),
+        serial_config: SerialConfig | None = None,
+        hw_config: HardwareConfig | None = None,
     ) -> None:
         self.data_queue: queue.Queue[HandTelemetry]= data_queue
-        self._serial_config : SerialConfig = serial_config
-        self._hw_config : HardwareConfig = hw_config
+        self._serial_config : SerialConfig = serial_config or SerialConfig()
+        self._hw_config : HardwareConfig = hw_config or HardwareConfig()
 
         self._serial: serial.Serial | None = None
         self._running: bool = False
@@ -72,8 +72,8 @@ class SerialWorker:
         """Sends a command to STM32 via UART"""
         if self._serial and self._serial.is_open:
             try:
-                payload = f"{cmd.strip()}\n".encode("utf-8")
-                self._serial.write(payload)
+                payload = f"{cmd.strip()}\n".encode()
+                _ = self._serial.write(payload)
                 return True
             except serial.SerialException:
                 return False

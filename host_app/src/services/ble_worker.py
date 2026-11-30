@@ -5,12 +5,18 @@ import queue
 import struct
 import threading
 from collections.abc import Callable
+from typing import cast
+import logging
 
 from bleak import BleakClient, BleakScanner
 from bleak.backends.characteristic import BleakGATTCharacteristic
+from bleak.exc import BleakError
 
 from src.config import BleConfig, HardwareConfig
 from src.models.telemetry import HandTelemetry
+
+
+logger = logging.getLogger(__name__)
 
 
 class BleWorker:
@@ -25,13 +31,13 @@ class BleWorker:
     ) -> None:
         self.data_queue: queue.Queue[HandTelemetry] = data_queue
         self._ble_config: BleConfig = ble_config or BleConfig()
-        self._hw_config: HardwareConfig  = hw_config or HardwareConfig()
+        self._hw_config: HardwareConfig = hw_config or HardwareConfig()
         self._on_status_change: Callable[[bool, str], None] | None = on_status_change
         self._running: bool = False
         self._thread: threading.Thread | None = None
-        self._loop: asyncio.AbstractEventLoop | None= None
-        self._stop_event: asyncio.Event | None= None
-        self._client: BleakClient | None= None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop_event: asyncio.Event | None = None
+        self._client: BleakClient | None = None
 
     @property
     def is_connected(self) -> bool:
@@ -134,12 +140,8 @@ class BleWorker:
                 if client.is_connected:
                     await client.stop_notify(self._ble_config.force_char_uuid)
 
-        except Exception as exc:
+        except (BleakError, TimeoutError, OSError) as exc:
             self._notify_status(False, f"BLE Error: {exc}")
-        finally:
-            self._running = False
-            self._client = None
-            self._notify_status(False, "BLE Disconnected.")
 
     async def _async_read_once(self) -> None:
         """Performs a single GATT READ and processes the 8-byte payload"""
@@ -151,9 +153,8 @@ class BleWorker:
                 telemetry = self._parse_payload(bytes(raw_bytes))
                 if telemetry:
                     self._push_to_queue(telemetry)
-            except Exception:
-                pass
-
+            except (BleakError, TimeoutError) as exc:
+                logger.debug("Failed to read GATT characteristic: %s", exc)
     def _notification_handler(
         self, _characteristic: BleakGATTCharacteristic, data: bytearray
     ) -> None:
@@ -168,9 +169,11 @@ class BleWorker:
             return None
 
         try:
-            unpacked = struct.unpack(self._ble_config.struct_format, payload)
+            unpacked = cast(
+                tuple[int, ...],
+                struct.unpack(self._ble_config.struct_format, payload),
+            )
             sensors = list(unpacked[: self._hw_config.num_sensors])
-
             threshold = self._hw_config.led_threshold_default
             leds = [val >= threshold for val in sensors[: self._hw_config.num_leds]]
 
