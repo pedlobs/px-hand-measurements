@@ -1,0 +1,266 @@
+import math
+
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+from FreeCAD import Vector
+
+
+# Prototype dimensions in millimeters.
+HOLE_DIAMETER = 2.5
+HOLE_EDGE_GAP = 8.0
+EDGE_MARGIN = 10.0
+GRID_ROWS = 12
+GRID_COLUMNS = 8
+BASE_THICKNESS = 8.0
+
+SUPPORT_WIDTH = 12.0
+SUPPORT_THICKNESS = 4.0
+SUPPORT_HEIGHT = 40.0
+PEG_DIAMETER = 2.2
+SUPPORT_ROW = 6
+SUPPORT_COLUMNS = (1, 3, 5)
+
+RAIL_WIDTH = 2.0
+RAIL_DEPTH = 2.0
+CARRIAGE_WIDTH = 12.0
+CARRIAGE_DEPTH = 5.0
+CARRIAGE_HEIGHT = 10.0
+SENSOR_WIDTH = 8.0
+SENSOR_DEPTH = 4.0
+SENSOR_HEIGHT = 8.0
+SENSOR_CENTER_HEIGHT = 10.0
+LOCK_KNOB_DIAMETER = 3.0
+LOCK_KNOB_HEIGHT = 2.0
+
+FINGER_RADIUS = 7.5
+JOINT_RADIUS = 4.5
+DIP_FROM_TIP = 0.30
+PIP_FROM_TIP = 0.62
+
+
+hole_radius = HOLE_DIAMETER / 2.0
+hole_pitch = HOLE_DIAMETER + HOLE_EDGE_GAP
+row_pitch = hole_pitch * math.sqrt(3.0) / 2.0
+first_center = EDGE_MARGIN + hole_radius
+base_length = (
+    2.0 * EDGE_MARGIN
+    + HOLE_DIAMETER
+    + (GRID_COLUMNS - 1) * hole_pitch
+    + hole_pitch / 2.0
+)
+base_width = (
+    2.0 * EDGE_MARGIN
+    + HOLE_DIAMETER
+    + (GRID_ROWS - 1) * row_pitch
+)
+
+document_stem = "PXHandFingerFixtureV2"
+document_name = document_stem
+suffix = 2
+while document_name in App.listDocuments():
+    document_name = "{}{}".format(document_stem, suffix)
+    suffix += 1
+
+doc = App.newDocument(document_name)
+assembly = doc.addObject("App::Part", "HandMeasurementFixtureV2")
+assembly.Label = "PX-HAND Finger Fixture V2"
+
+
+def add_group(name, label, parent):
+    group = doc.addObject("App::Part", name)
+    group.Label = label
+    parent.addObject(group)
+    return group
+
+
+def add_feature(parent, name, label, shape, color):
+    feature = doc.addObject("Part::Feature", name)
+    feature.Label = label
+    feature.Shape = shape
+    feature.ViewObject.ShapeColor = color
+    feature.ViewObject.LineColor = (0.12, 0.12, 0.12)
+    parent.addObject(feature)
+    return feature
+
+
+base_shape = Part.makeBox(base_length, base_width, BASE_THICKNESS)
+for row in range(GRID_ROWS):
+    y = first_center + row * row_pitch
+    x_offset = hole_pitch / 2.0 if row % 2 else 0.0
+    for column in range(GRID_COLUMNS):
+        x = first_center + x_offset + column * hole_pitch
+        cutter = Part.makeCylinder(
+            hole_radius, BASE_THICKNESS + 2.0, Vector(x, y, -1.0)
+        )
+        base_shape = base_shape.cut(cutter)
+
+base_group = add_group("BaseAssembly", "Perforated base", assembly)
+add_feature(
+    base_group,
+    "PerforatedBase",
+    "Base - triangular hole grid",
+    base_shape.removeSplitter(),
+    (0.72, 0.75, 0.80),
+)
+
+# Each support has one locating peg, so it can be placed at a different hole.
+support_y = first_center + SUPPORT_ROW * row_pitch
+row_offset = hole_pitch / 2.0 if SUPPORT_ROW % 2 else 0.0
+support_front_y = support_y + SUPPORT_THICKNESS / 2.0
+carriage_front_y = support_front_y + RAIL_DEPTH
+sensor_y = carriage_front_y + CARRIAGE_DEPTH
+sensor_center_z = BASE_THICKNESS + SENSOR_CENTER_HEIGHT
+
+for index, column in enumerate(SUPPORT_COLUMNS, start=1):
+    center_x = first_center + row_offset + column * hole_pitch
+    support_group = add_group(
+        "VerticalSupport{}".format(index),
+        "Vertical support {}".format(index),
+        assembly,
+    )
+    support_shape = Part.makeBox(
+        SUPPORT_WIDTH,
+        SUPPORT_THICKNESS,
+        SUPPORT_HEIGHT,
+        Vector(center_x - SUPPORT_WIDTH / 2.0, support_y - SUPPORT_THICKNESS / 2.0, BASE_THICKNESS),
+    )
+    peg = Part.makeCylinder(
+        PEG_DIAMETER / 2.0, BASE_THICKNESS, Vector(center_x, support_y, 0)
+    )
+    add_feature(
+        support_group,
+        "SupportBoard{}".format(index),
+        "Vertical board and locating peg {}".format(index),
+        support_shape.fuse(peg).removeSplitter(),
+        (0.83, 0.70, 0.35),
+    )
+
+    rails = [
+        Part.makeBox(
+            RAIL_WIDTH,
+            RAIL_DEPTH,
+            SUPPORT_HEIGHT,
+            Vector(x, support_front_y, BASE_THICKNESS),
+        )
+        for x in (
+            center_x - SUPPORT_WIDTH / 2.0,
+            center_x + SUPPORT_WIDTH / 2.0 - RAIL_WIDTH,
+        )
+    ]
+    add_feature(
+        support_group,
+        "VerticalRails{}".format(index),
+        "Vertical guide rails {}".format(index),
+        Part.makeCompound(rails),
+        (0.35, 0.37, 0.40),
+    )
+
+    carriage_group = add_group(
+        "SensorCarriage{}".format(index),
+        "Sensor carriage {} - move vertically".format(index),
+        support_group,
+    )
+    carriage_z = sensor_center_z - CARRIAGE_HEIGHT / 2.0
+    carriage = Part.makeBox(
+        CARRIAGE_WIDTH,
+        CARRIAGE_DEPTH,
+        CARRIAGE_HEIGHT,
+        Vector(center_x - CARRIAGE_WIDTH / 2.0, carriage_front_y, carriage_z),
+    )
+    add_feature(
+        carriage_group,
+        "CarriageBlock{}".format(index),
+        "Sliding carriage {}".format(index),
+        carriage,
+        (0.28, 0.52, 0.78),
+    )
+    sensor = Part.makeBox(
+        SENSOR_WIDTH,
+        SENSOR_DEPTH,
+        SENSOR_HEIGHT,
+        Vector(center_x - SENSOR_WIDTH / 2.0, sensor_y, sensor_center_z - SENSOR_HEIGHT / 2.0),
+    )
+    add_feature(
+        carriage_group,
+        "SensorBlock{}".format(index),
+        "Sensor placeholder {} (8 x 8 x 4 mm)".format(index),
+        sensor,
+        (0.80, 0.23, 0.20),
+    )
+    knob = Part.makeCylinder(
+        LOCK_KNOB_DIAMETER / 2.0,
+        LOCK_KNOB_HEIGHT,
+        Vector(center_x, carriage_front_y + CARRIAGE_DEPTH / 2.0, carriage_z + CARRIAGE_HEIGHT),
+    )
+    add_feature(
+        carriage_group,
+        "LockKnob{}".format(index),
+        "Lock knob placeholder {}".format(index),
+        knob,
+        (0.55, 0.55, 0.58),
+    )
+
+# Fingers are schematic references and do not constrain the supports.
+hand_group = add_group("FingerReference", "Finger references", assembly)
+hand_z = BASE_THICKNESS + SENSOR_CENTER_HEIGHT
+index_y = sensor_y + SENSOR_DEPTH + FINGER_RADIUS
+middle_y = support_y - SUPPORT_THICKNESS / 2.0 - FINGER_RADIUS
+finger_root_x = (base_length - 90.0) / 2.0 + 90.0
+
+for name, label, center_y, length in (
+    ("IndexFinger", "Index finger - on sensors", index_y, 75.0),
+    ("MiddleFinger", "Middle finger", middle_y, 82.0),
+    ("RingFinger", "Ring finger", middle_y - 17.0, 76.0),
+    ("LittleFinger", "Little finger", middle_y - 34.0, 65.0),
+):
+    finger_group = add_group(name + "Assembly", label, hand_group)
+    tip_x = finger_root_x - length
+    dip_x = tip_x + length * DIP_FROM_TIP
+    pip_x = tip_x + length * PIP_FROM_TIP
+    segments = (
+        (tip_x, dip_x - JOINT_RADIUS),
+        (dip_x + JOINT_RADIUS, pip_x - JOINT_RADIUS),
+        (pip_x + JOINT_RADIUS, finger_root_x - JOINT_RADIUS),
+    )
+    phalanges = [
+        Part.makeCylinder(
+            FINGER_RADIUS, end - start, Vector(start, center_y, hand_z), Vector(1, 0, 0)
+        )
+        for start, end in segments
+    ]
+    add_feature(
+        finger_group,
+        name + "Phalanges",
+        "Distal, middle, and proximal phalanges",
+        Part.makeCompound(phalanges),
+        (0.88, 0.68, 0.55),
+    )
+    joints = [
+        Part.makeSphere(JOINT_RADIUS, Vector(x, center_y, hand_z))
+        for x in (dip_x, pip_x, finger_root_x)
+    ]
+    add_feature(
+        finger_group,
+        name + "JointMarkers",
+        "DIP, PIP, and MCP joint markers",
+        Part.makeCompound(joints),
+        (0.95, 0.55, 0.12),
+    )
+
+doc.recompute()
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
+
+App.Console.PrintMessage(
+    "Created V2: base {:.2f} x {:.2f} x {:.2f} mm, {} holes and 3 vertical supports.\n".format(
+        base_length, base_width, BASE_THICKNESS, GRID_ROWS * GRID_COLUMNS
+    )
+)
+App.Console.PrintMessage(
+    "Use Edit > Transform on a Vertical support group to move it to another hole; "
+    "move its Sensor carriage group vertically to adjust the sensor height.\n"
+)
+App.Console.PrintMessage(
+    "The guides and locks are illustrative; save the document as .FCStd.\n"
+)

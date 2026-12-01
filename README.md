@@ -57,6 +57,7 @@ The host application's serial, UI, logging, and consolidation pieces are not cur
 | `host_app/requirements.txt` | Python dependency file; currently empty |
 | `hardware/kicad_project/` | KiCad schematic, PCB layout, and project |
 | `hardware/freecad/px_hand_fixture.FCMacro` | FreeCAD macro for a provisional mechanical fixture model |
+| `hardware/freecad/px_hand_fixture_v2.FCMacro` | FreeCAD macro for three independent vertical sensor supports |
 | `hardware/kicad_project/pcb projet-backups/` | KiCad board backups |
 | `API-Testing--main/API-Testing--main/` | NestJS project configuration; no application source is currently present |
 
@@ -144,6 +145,12 @@ The current provisional model includes:
 The 90 mm wall and rails provide travel for the longest modeled finger (82 mm); the three carriages start at 20%, 50%, and 80% of the rail, near the three phalange regions. Sensor dimensions are still placeholders because the physical sensor has not been selected. Joint locations and finger lengths are schematic proportions for visualization. The orange spheres mark the distal interphalangeal (DIP), proximal interphalangeal (PIP), and metacarpophalangeal (MCP) joints; they do not represent fingernails. The model is not a fit or anatomical validation.
 
 The macro's dimensions are constants near the top of the file. The generated solids are a visual prototype, not a fully constrained mechanism: carriage travel, roller clearances, locking force, wall attachment, and print tolerances still require design review and physical testing. Edit the macro parameters and rerun it to generate a revised document.
+
+### V2: vertical sensor supports
+
+`hardware/freecad/px_hand_fixture_v2.FCMacro` is a separate concept that keeps the same perforated base and finger references but replaces the horizontal wall with three independent vertical boards. Each board is 12 x 4 x 40 mm above the base, has one 2.2 mm locating peg for a base hole, and carries one 8 x 8 x 4 mm sensor placeholder on illustrative vertical rails.
+
+Use **Edit > Transform** on a `Vertical support` group to reposition the whole support, including its sensor, at another hole. Use Transform on its nested `Sensor carriage` group to adjust the sensor vertically. These movements are manual and unconstrained: align the peg with a hole, keep the carriage on the rails, and check for collisions with the base, other supports, and fingers. The 10 mm tall carriage fits within the 40 mm rails when its center is 5–35 mm above the base. The model does not demonstrate a functional sliding or locking mechanism, stability with a single peg, or compatibility with every finger size or movement; those details and the actual sensor dimensions require design and physical validation.
 
 ## NestJS starter project
 
