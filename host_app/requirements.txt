@@ -2,11 +2,16 @@ bleak==3.1.0
 dbus-fast==5.2.0
 et_xmlfile==2.0.0
 future==1.0.0
+iniconfig==2.3.1
 iso8601==2.1.0
 numpy==2.5.4
 openpyxl==3.1.5
+packaging==26.4
 pandas==3.1.1
+pluggy==1.7.0
+Pygments==2.21.0
 pyserial==3.5
+pytest==9.2.0
 python-dateutil==4.0.0
 PyYAML==6.0.4
 tzdata==2026.6
