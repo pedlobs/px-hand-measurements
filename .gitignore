@@ -5,3 +5,11 @@ __pycache__
 *.csv
 *.xlsx
 .venv/
+
+# Backups and temporary files from KiCad
+*-backups/
+*.bak
+*.bck
+*.lck
+~*.lck
+fp-info-cache
