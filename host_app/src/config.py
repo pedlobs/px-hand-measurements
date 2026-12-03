@@ -38,7 +38,12 @@ class LoggingConfig:
     capture_interval_s: float = 0.02
     movements: tuple[str, ...] = ("Lateral Ulnar", "Lateral Radial", "Dorsal", "Volar", "Rotacional", "Push", "Pull")
     fingers: tuple[str, ...] = ("Thumb", "Index", "Middle", "Ring", "Pinky")
+    force_movements: tuple[str, ...] = ("Push", "Pull")
 
+    def uses_force_sensor(self, movement: str) -> bool:
+        """True if the movement uses C3; False if uses C0-C2"""
+        name = movement.strip().lower()
+        return name in (m.lower() for m in self.force_movements)
 
 @dataclass(frozen=True)
 class UIConfig:

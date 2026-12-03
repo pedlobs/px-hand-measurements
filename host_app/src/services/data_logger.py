@@ -91,10 +91,10 @@ class DataLoggerService:
                     sample = sample_provider()
                     c0, c1, c2, c3 = sample.sensors[:4]
 
-                    if metadata.movement.strip().lower() == "lateral":
-                        sensor_cols = [c0, c1, c2, "-"]
-                    else:
+                    if self._config.uses_force_sensor(metadata.movement):
                         sensor_cols = ["-", "-", "-", c3]
+                    else:
+                        sensor_cols = [c0, c1, c2, "-"]
 
                     row = [
                         datetime.now().isoformat(),

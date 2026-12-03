@@ -67,8 +67,7 @@ class DataMergerService:
         grouped = full_df.groupby(["Movement", "Finger"])
 
         for (movement, finger), group in grouped:
-            mvmt_check = str(movement).strip().lower()
-            if mvmt_check in ("push", "pull"):
+            if self._config.uses_force_sensor(str(movement)):
                 vals = group["C3"].dropna()
                 if not vals.empty:
                     results.append(
@@ -104,7 +103,7 @@ class DataMergerService:
                 file_count,
             )
 
-        result_df = pd.DataFrame(results)[self.OUTPUT_COLS]
+        result_df = pd.DataFrame(results)[list(self.OUTPUT_COLS)]
         _ = result_df.to_csv(out_path, sep=";", index=False)
         return (
             True,
