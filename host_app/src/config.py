@@ -37,6 +37,7 @@ class LoggingConfig:
     capture_interval_s: float = 0.02
     movements: tuple[str, ...] = ("Lateral Ulnar", "Lateral Radial", "Dorsal", "Volar", "Rotacional", "Push", "Pull")
     fingers: tuple[str, ...] = ("Thumb", "Index", "Middle", "Ring", "Pinky")
+    sensor_positions: tuple[str, ...] = ("Lateral Ulnar", "Lateral Radial", "Dorsal", "Volar", "Push", "Pull")
 
 
 @dataclass(frozen=True)

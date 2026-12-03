@@ -1,4 +1,4 @@
-"""Data model fro telemetry"""
+"""Data model for telemetry"""
 
 from dataclasses import dataclass, field
 import time
@@ -30,3 +30,4 @@ class TrialMetadata:
     description: str
     movement: str
     finger: str
+    sensor_position: str

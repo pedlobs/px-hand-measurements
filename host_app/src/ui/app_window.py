@@ -77,6 +77,9 @@ class PxHandAppWindow:
         self._finger_var: tk.StringVar = tk.StringVar(
             value=self._config.logging.fingers[0]
         )
+        self._sensor_position_var: tk.StringVar = tk.StringVar(
+            value=self._config.logging.sensor_positions[0]
+        )
         self._file_var: tk.StringVar = tk.StringVar(value="No workbook created")
         self._capture_progress_var: tk.StringVar = tk.StringVar(value="Ready")
 
@@ -237,6 +240,17 @@ class PxHandAppWindow:
             state="readonly",
         ).grid(row=1, column=5, padx=4, pady=2)
 
+        ttk.Label(log_frame, text="Sensor position:").grid(
+            row=1, column=6, sticky=tk.W, padx=4
+        )
+        ttk.Combobox(
+            log_frame,
+            textvariable=self._sensor_position_var,
+            values=list(self._config.logging.sensor_positions),
+            width=15,
+            state="readonly",
+        ).grid(row=1, column=7, padx=4, pady=2)
+
         btn_row = ttk.Frame(log_frame)
         btn_row.grid(row=2, column=0, columnspan=6, sticky=tk.W, pady=(8, 4))
 
@@ -368,6 +382,7 @@ class PxHandAppWindow:
             description=self._desc_var.get(),
             movement=self._movement_var.get(),
             finger=self._finger_var.get(),
+            sensor_position=self._sensor_position_var.get(),
         )
         _ = self._logger_service.start_capture(
             metadata=meta,
