@@ -371,7 +371,6 @@ class PxHandAppWindow:
         )
         _ = self._logger_service.start_capture(
             metadata=meta,
-            sample_provider=lambda: self._latest_telemetry,
             on_progress=lambda cur, tot: self._root.after(
                 0,
                 lambda: self._capture_progress_var.set(
@@ -405,6 +404,7 @@ class PxHandAppWindow:
                 latest = self._data_queue.get_nowait()
             except queue.Empty:
                 break
+            self._logger_service.feed(latest)
 
         if latest is not None:
             self._latest_telemetry = latest

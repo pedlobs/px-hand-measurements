@@ -26,7 +26,7 @@ class BleConfig:
 class HardwareConfig:
     num_sensors: int = 4
     num_leds: int = 4
-    adc_max_value: int = 4095  
+    adc_max_value: int = 4095
     led_threshold_default: int = 2048
 
 
@@ -35,7 +35,7 @@ class LoggingConfig:
     data_dir: str = "data"
     merged_output_filename: str = "merged_stats.csv"
     capture_samples: int = 10
-    capture_interval_s: float = 0.02
+    sample_timeout_s: float = 1.0
     movements: tuple[str, ...] = ("Lateral Ulnar", "Lateral Radial", "Dorsal", "Volar", "Rotacional", "Push", "Pull")
     fingers: tuple[str, ...] = ("Thumb", "Index", "Middle", "Ring", "Pinky")
     force_movements: tuple[str, ...] = ("Push", "Pull")
@@ -44,6 +44,7 @@ class LoggingConfig:
         """True if the movement uses C3; False if uses C0-C2"""
         name = movement.strip().lower()
         return name in (m.lower() for m in self.force_movements)
+
 
 @dataclass(frozen=True)
 class UIConfig:

@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from pathlib import Path
+import queue
 import threading
 import time
 from collections.abc import Callable
@@ -24,6 +25,7 @@ class DataLoggerService:
         self._current_file: Path | None = None
         self._lock: threading.Lock = threading.Lock()
         self._is_capturing: bool = False
+        self._samples: queue.Queue[HandTelemetry] = queue.Queue()
 
     @property
     def current_file(self) -> Path | None:
@@ -49,27 +51,34 @@ class DataLoggerService:
             self._current_file = file_path
         return file_path
 
+    def feed(self, sample: HandTelemetry) -> None:
+        """Receives every new sample; ignored when no capture is running."""
+        if self._is_capturing:
+            self._samples.put(sample)
+
     def start_capture(
         self,
         metadata: TrialMetadata,
-        sample_provider: Callable[[], HandTelemetry],
         on_progress: Callable[[int, int], None] | None = None,
         on_complete: Callable[[bool, str], None] | None = None,
     ) -> bool:
-        if self._current_file is None or not self._current_file.exists():
+        path = self._current_file
+        error = None
+        if path is None or not path.exists():
+            error = "Create an Excel file before starting capture."
+        elif self._is_capturing:
+            error = "A capture is already running."
+        if error:
             if on_complete:
-                on_complete(False, "Ceates an excl file before starting capture")
+                on_complete(False, error)
             return False
 
-        if self._is_capturing:
-            if on_complete:
-                on_complete(False, "Capture ongoing already")
-            return False
-
+        self._samples = queue.Queue()  # discards leftovers from earlier captures
+        started_at = time.time()
         self._is_capturing = True
         threading.Thread(
             target=self._capture_worker,
-            args=(metadata, sample_provider, on_progress, on_complete),
+            args=(metadata, path, started_at, on_progress, on_complete),
             daemon=True,
         ).start()
         return True
@@ -77,49 +86,47 @@ class DataLoggerService:
     def _capture_worker(
         self,
         metadata: TrialMetadata,
-        sample_provider: Callable[[], HandTelemetry],
+        path: Path,
+        started_at: float,
         on_progress: Callable[[int, int], None] | None,
         on_complete: Callable[[bool, str], None] | None,
     ) -> None:
         total = self._config.capture_samples
+        rows: list[list[object]] = []
         try:
+            while len(rows) < total:
+                sample = self._samples.get(timeout=self._config.sample_timeout_s)
+                if sample.timestamp < started_at:
+                    continue  # arrived before the click
+
+                c0, c1, c2, c3 = sample.sensors[:4]
+                if self._config.uses_force_sensor(metadata.movement):
+                    sensor_cols = ["-", "-", "-", c3]
+                else:
+                    sensor_cols = [c0, c1, c2, "-"]
+
+                rows.append([
+                    datetime.fromtimestamp(sample.timestamp).isoformat(),
+                    metadata.name, metadata.dob, metadata.age,
+                    metadata.description, metadata.movement, metadata.finger,
+                    *sensor_cols,
+                ])
+                if on_progress:
+                    on_progress(len(rows), total)
+
             with self._lock:
-                wb = load_workbook(self._current_file)
+                wb = load_workbook(path)
                 ws = wb.active
-
-                for idx in range(1, total + 1):
-                    sample = sample_provider()
-                    c0, c1, c2, c3 = sample.sensors[:4]
-
-                    if self._config.uses_force_sensor(metadata.movement):
-                        sensor_cols = ["-", "-", "-", c3]
-                    else:
-                        sensor_cols = [c0, c1, c2, "-"]
-
-                    row = [
-                        datetime.now().isoformat(),
-                        metadata.name,
-                        metadata.dob,
-                        metadata.age,
-                        metadata.description,
-                        metadata.movement,
-                        metadata.finger,
-                        *sensor_cols,
-                    ]
+                for row in rows:
                     ws.append(row)
-
-                    if on_progress:
-                        on_progress(idx, total)
-
-                    if idx < total:
-                        time.sleep(self._config.capture_interval_s)
-
-                wb.save(self._current_file)
-
-            if on_complete:
-                on_complete(True, f"Capture finished ({total} samples saved).")
+                wb.save(path)
+            ok, message = True, f"Capture finished ({total} samples saved)."
+        except queue.Empty:
+            ok = False
+            message = f"No new data: capture aborted at {len(rows)}/{total}. Nothing saved."
         except Exception as exc:
-            if on_complete:
-                on_complete(False, f"Error in capture: {exc}")
-        finally:
-            self._is_capturing = False
+            ok, message = False, f"Error in capture: {exc}"
+
+        self._is_capturing = False
+        if on_complete:
+            on_complete(ok, message)
