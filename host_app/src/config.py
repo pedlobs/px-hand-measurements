@@ -32,11 +32,14 @@ class HardwareConfig:
 @dataclass(frozen=True)
 class LoggingConfig:
     data_dir: str = "data"
-    merged_output_filename: str = "merged_stats.csv"
-    capture_samples: int = 10
-    capture_interval_s: float = 0.02
     movements: tuple[str, ...] = ("Lateral Ulnar", "Lateral Radial", "Dorsal", "Volar", "Rotacional", "Push", "Pull")
     fingers: tuple[str, ...] = ("Thumb", "Index", "Middle", "Ring", "Pinky")
+    sensor_positions: tuple[str, ...] = ("Lateral Ulnar", "Lateral Radial", "Dorsal", "Volar", "Push", "Pull")
+
+    single_sensor_movements: tuple[str, ...] = ("Push", "Pull")
+
+    def uses_single_sensor(self, movement: str) -> bool:
+        return movement.strip().casefold() in {m.casefold() for m in self.single_sensor_movements}
 
 
 @dataclass(frozen=True)
@@ -44,7 +47,9 @@ class UIConfig:
     title: str = "PX-HAND | Telemetry & Control Monitor"
     geometry: str = "720x480"
     refresh_rate_ms: int = 30
-
+    graph_window_s: float = 10.0
+    graph_max_points: int = 2000
+    graph_refresh_ms: int = 100
 
 @dataclass(frozen=True)
 class AppConfig:

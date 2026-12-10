@@ -1,10 +1,11 @@
-"""Asynchronous .xlsx Data Logger service for legacy trial schema."""
+"""Continuous telemetry capture and workbook persistence."""
 
 from datetime import datetime
 from pathlib import Path
-import threading
-import time
+from enum import Enum
 from collections.abc import Callable
+import threading
+import tempfile
 from typing import ClassVar
 
 from openpyxl import Workbook, load_workbook
@@ -13,113 +14,166 @@ from src.config import LoggingConfig
 from src.models.telemetry import HandTelemetry, TrialMetadata
 
 
+class CaptureState(str, Enum):
+    IDLE = "idle"
+    RECORDING = "recording"
+    PAUSED = "paused"
+    SAVING = "saving"
+
+
 class DataLoggerService:
     HEADERS: ClassVar[tuple[str, ...]] = (
         "Timestamp", "Name", "DOB", "Age", "Description",
-        "Movement", "Finger", "C0", "C1", "C2", "C3",
+        "Movement", "Finger", "Sensor Position", "C0", "C1", "C2", "C3",
     )
 
     def __init__(self, config: LoggingConfig) -> None:
-        self._config: LoggingConfig = config
+        self._config = config
         self._current_file: Path | None = None
-        self._lock: threading.Lock = threading.Lock()
-        self._is_capturing: bool = False
+        self._lock = threading.Lock()
+        self._state = CaptureState.IDLE
+        self._metadata: TrialMetadata | None = None
+        self._patient: tuple[str, str, str] | None = None
+        self._rows: list[list[object]] = []
+        self._saved_count = 0
 
     @property
     def current_file(self) -> Path | None:
         return self._current_file
 
     @property
+    def state(self) -> CaptureState:
+        with self._lock:
+            return self._state
+
+    @property
     def is_capturing(self) -> bool:
-        return self._is_capturing
+        return self.state != CaptureState.IDLE
+
+    @property
+    def sample_count(self) -> int:
+        with self._lock:
+            return len(self._rows)
+
+    @property
+    def has_saved_samples(self) -> bool:
+        with self._lock:
+            return self._saved_count > 0
 
     def create_session_workbook(self, target_dir: Path | None = None) -> Path:
-        base_dir = target_dir or Path(self._config.data_dir)
-        base_dir.mkdir(parents=True, exist_ok=True)
-
-        filename = f"hand_measurements_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
-        file_path = base_dir / filename
-
-        wb = Workbook()
-        ws = wb.active
-        ws.append(self.HEADERS)
-        wb.save(file_path)
-
         with self._lock:
+            if self._state != CaptureState.IDLE:
+                raise RuntimeError("Stop the capture before creating a workbook.")
+            base_dir = target_dir or Path(self._config.data_dir)
+            base_dir.mkdir(parents=True, exist_ok=True)
+            filename = f"hand_measurements_{datetime.now():%Y%m%d_%H%M%S_%f}.xlsx"
+            file_path = base_dir / filename
+            wb = Workbook()
+            try:
+                wb.active.append(self.HEADERS)
+                wb.save(file_path)
+            finally:
+                wb.close()
             self._current_file = file_path
-        return file_path
+            self._patient = None
+            self._saved_count = 0
+            return file_path
 
-    def start_capture(
-        self,
-        metadata: TrialMetadata,
-        sample_provider: Callable[[], HandTelemetry],
-        on_progress: Callable[[int, int], None] | None = None,
-        on_complete: Callable[[bool, str], None] | None = None,
-    ) -> bool:
-        if self._current_file is None or not self._current_file.exists():
-            if on_complete:
-                on_complete(False, "Ceates an excl file before starting capture")
-            return False
+    def start_capture(self, metadata: TrialMetadata) -> None:
+        with self._lock:
+            if self._state != CaptureState.IDLE:
+                raise RuntimeError("A capture is already in progress.")
+            if self._current_file is None or not self._current_file.is_file():
+                raise RuntimeError("Create a workbook first.")
+            patient = (metadata.name, metadata.dob, metadata.age)
+            if not all(value.strip() for value in patient):
+                raise ValueError("Name, DOB and Age are required.")
+            if self._patient is not None and patient != self._patient:
+                raise ValueError("Create a new workbook for a different patient.")
+            self._metadata = metadata
+            self._rows = []
+            self._state = CaptureState.RECORDING
 
-        if self._is_capturing:
-            if on_complete:
-                on_complete(False, "Capture ongoing already")
-            return False
+    def pause_capture(self) -> None:
+        with self._lock:
+            if self._state == CaptureState.RECORDING:
+                self._state = CaptureState.PAUSED
 
-        self._is_capturing = True
+    def resume_capture(self) -> None:
+        with self._lock:
+            if self._state == CaptureState.PAUSED:
+                self._state = CaptureState.RECORDING
+
+    def record_sample(self, sample: HandTelemetry) -> None:
+        """Called once per received sample, independently of UI refresh."""
+        with self._lock:
+            meta = self._metadata
+            if self._state != CaptureState.RECORDING or meta is None:
+                return
+            if len(sample.sensors) < 4:
+                return
+            c0, c1, c2, c3 = sample.sensors[:4]
+            sensors = (
+                ["-", "-", "-", c3] if self._config.uses_single_sensor(meta.movement)
+                else [c0, c1, c2, "-"]
+            )
+            self._rows.append([
+                datetime.fromtimestamp(sample.timestamp).isoformat(),
+                meta.name, meta.dob, meta.age, meta.description,
+                meta.movement, meta.finger, meta.sensor_position, *sensors,
+            ])
+
+    def stop_capture(self, on_complete: Callable[[bool, str], None]) -> None:
+        """Freeze recording and save in a worker; completion runs off the UI thread."""
+        with self._lock:
+            if self._state not in (CaptureState.RECORDING, CaptureState.PAUSED):
+                raise RuntimeError("No capture to stop.")
+            path = self._current_file
+            rows = self._rows
+            self._state = CaptureState.SAVING
+
         threading.Thread(
-            target=self._capture_worker,
-            args=(metadata, sample_provider, on_progress, on_complete),
-            daemon=True,
+            target=self._save_capture, args=(path, rows, on_complete), daemon=True,
         ).start()
-        return True
 
-    def _capture_worker(
-        self,
-        metadata: TrialMetadata,
-        sample_provider: Callable[[], HandTelemetry],
-        on_progress: Callable[[int, int], None] | None,
-        on_complete: Callable[[bool, str], None] | None,
-    ) -> None:
-        total = self._config.capture_samples
+    def _save_capture(self, path, rows, on_complete) -> None:
+        temp_path = None
         try:
+            if path is None:
+                raise RuntimeError("No active workbook.")
+            if rows:
+                wb = load_workbook(path)
+                try:
+                    ws = wb.active
+                    if tuple(cell.value for cell in ws[1]) != self.HEADERS:
+                        raise ValueError("Workbook schema is outdated. Create a new workbook.")
+                    for row in rows:
+                        ws.append(row)
+                    # Replace only after a successful save, preserving the original on failure.
+                    with tempfile.NamedTemporaryFile(
+                        suffix=".xlsx", dir=path.parent, delete=False
+                    ) as temp:
+                        temp_path = Path(temp.name)
+                    wb.save(temp_path)
+                    temp_path.replace(path)
+                finally:
+                    wb.close()
             with self._lock:
-                wb = load_workbook(self._current_file)
-                ws = wb.active
-
-                for idx in range(1, total + 1):
-                    sample = sample_provider()
-                    c0, c1, c2, c3 = sample.sensors[:4]
-
-                    if metadata.movement.strip().lower() == "lateral":
-                        sensor_cols = [c0, c1, c2, "-"]
-                    else:
-                        sensor_cols = ["-", "-", "-", c3]
-
-                    row = [
-                        datetime.now().isoformat(),
-                        metadata.name,
-                        metadata.dob,
-                        metadata.age,
-                        metadata.description,
-                        metadata.movement,
-                        metadata.finger,
-                        *sensor_cols,
-                    ]
-                    ws.append(row)
-
-                    if on_progress:
-                        on_progress(idx, total)
-
-                    if idx < total:
-                        time.sleep(self._config.capture_interval_s)
-
-                wb.save(self._current_file)
-
-            if on_complete:
-                on_complete(True, f"Capture finished ({total} samples saved).")
+                if rows:
+                    self._patient = tuple(str(v) for v in rows[0][1:4])
+                    self._saved_count += len(rows)
+                self._rows = []
+                self._metadata = None
+                self._state = CaptureState.IDLE
         except Exception as exc:
-            if on_complete:
-                on_complete(False, f"Error in capture: {exc}")
+            with self._lock:
+                self._state = CaptureState.PAUSED
+            on_complete(False, f"Save failed: {exc}. Samples retained; try Stop again.")
+        else:
+            on_complete(True, f"Capture stopped ({len(rows)} samples saved).")
         finally:
-            self._is_capturing = False
+            if temp_path is not None:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass

@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from src.config import AppConfig
 from src.models.telemetry import HandTelemetry, TrialMetadata
 from src.services.ble_worker import BleWorker
-from src.services.data_logger import DataLoggerService
+from src.services.data_logger import CaptureState, DataLoggerService
 from src.services.data_merger import DataMergerService
 from src.services.serial_worker import SerialWorker
+from src.ui.live_sensor_plot import LiveSensorPlot
 
 
 class PxHandAppWindow:
@@ -23,7 +25,7 @@ class PxHandAppWindow:
         self._config: AppConfig = config or AppConfig()
 
         self._root.title(self._config.ui.title)
-        self._root.geometry("820x620")
+        self._root.geometry(self._config.ui.geometry)
         self._root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         # Shared telemetry state
@@ -31,19 +33,23 @@ class PxHandAppWindow:
         self._latest_telemetry: HandTelemetry = HandTelemetry()
 
         # Backend services
+        self._logger_service = DataLoggerService(config=self._config.logging)
+        self._save_results: queue.Queue[tuple[bool, str]] = queue.Queue()
+        self._save_pending = False
+        self._plots: list[LiveSensorPlot] = []
+        self._last_graph_refresh = 0.0
         self._serial_worker: SerialWorker = SerialWorker(
             data_queue=self._data_queue,
             serial_config=self._config.serial,
             hw_config=self._config.hardware,
+            on_sample=self._logger_service.record_sample,
         )
         self._ble_worker: BleWorker = BleWorker(
             data_queue=self._data_queue,
             ble_config=self._config.ble,
             hw_config=self._config.hardware,
+            on_sample=self._logger_service.record_sample,
             on_status_change=self._on_ble_status_threadsafe,
-        )
-        self._logger_service: DataLoggerService = DataLoggerService(
-            config=self._config.logging
         )
         self._merger_service: DataMergerService = DataMergerService(
             config=self._config.logging
@@ -77,14 +83,28 @@ class PxHandAppWindow:
         self._finger_var: tk.StringVar = tk.StringVar(
             value=self._config.logging.fingers[0]
         )
+        self._sensor_position_var: tk.StringVar = tk.StringVar(
+            value=self._config.logging.sensor_positions[0]
+        )
         self._file_var: tk.StringVar = tk.StringVar(value="No workbook created")
         self._capture_progress_var: tk.StringVar = tk.StringVar(value="Ready")
 
         self._build_ui()
+        self._sync_capture_controls()
         self._refresh_serial_ports()
         self._schedule_queue_poll()
 
     def _build_ui(self) -> None:
+        # --- STATUS BAR ---
+        status_bar = ttk.Label(
+            self._root,
+            textvariable=self._status_var,
+            relief=tk.SUNKEN,
+            anchor=tk.W,
+            padding=(6, 3),
+        )
+        status_bar.pack(side=tk.BOTTOM, fill=tk.X)
+
         main_frame = ttk.Frame(self._root, padding=10)
         main_frame.pack(fill=tk.BOTH, expand=True)
 
@@ -237,35 +257,63 @@ class PxHandAppWindow:
             state="readonly",
         ).grid(row=1, column=5, padx=4, pady=2)
 
-        btn_row = ttk.Frame(log_frame)
-        btn_row.grid(row=2, column=0, columnspan=6, sticky=tk.W, pady=(8, 4))
+        ttk.Label(log_frame, text="Sensor position:").grid(
+            row=1, column=6, sticky=tk.W, padx=4
+        )
+        ttk.Combobox(
+            log_frame,
+            textvariable=self._sensor_position_var,
+            values=list(self._config.logging.sensor_positions),
+            width=15,
+            state="readonly",
+        ).grid(row=1, column=7, padx=4, pady=2)
 
-        ttk.Button(
+        self._metadata_widgets = [
+            widget for widget in log_frame.winfo_children()
+            if isinstance(widget, (ttk.Entry, ttk.Combobox))
+        ]
+
+        btn_row = ttk.Frame(log_frame)
+        btn_row.grid(row=2, column=0, columnspan=8, sticky=tk.W, pady=(8, 4))
+        self._new_button = ttk.Button(
             btn_row, text="1. New Workbook (.xlsx)", command=self._create_workbook
-        ).pack(side=tk.LEFT, padx=4)
-        ttk.Button(
-            btn_row, text="2. Capture Samples", command=self._start_capture
-        ).pack(side=tk.LEFT, padx=4)
-        ttk.Button(
-            btn_row, text="3. Merge Directory (.csv)", command=self._merge_directory
-        ).pack(side=tk.LEFT, padx=4)
+        )
+        self._new_button.pack(side=tk.LEFT, padx=4)
+        self._play_pause_button = ttk.Button(
+            btn_row, text="2. Play", command=self._toggle_capture
+        )
+        self._play_pause_button.pack(side=tk.LEFT, padx=4)
+        self._stop_button = ttk.Button(
+            btn_row, text="Stop", command=self._stop_capture
+        )
+        self._stop_button.pack(side=tk.LEFT, padx=4)
+        self._merge_button = ttk.Button(
+            btn_row, text="3. Merge Workbook (.csv)", command=self._merge_current_workbook
+        )
+        self._merge_button.pack(side=tk.LEFT, padx=4)
 
         ttk.Label(log_frame, textvariable=self._file_var).grid(
-            row=3, column=0, columnspan=6, sticky=tk.W, padx=4
+            row=3, column=0, columnspan=8, sticky=tk.W, padx=4
         )
         ttk.Label(log_frame, textvariable=self._capture_progress_var).grid(
-            row=4, column=0, columnspan=6, sticky=tk.W, padx=4
+            row=4, column=0, columnspan=8, sticky=tk.W, padx=4
         )
 
-        # --- STATUS BAR ---
-        status_bar = ttk.Label(
-            self._root,
-            textvariable=self._status_var,
-            relief=tk.SUNKEN,
-            anchor=tk.W,
-            padding=(6, 3),
-        )
-        status_bar.pack(side=tk.BOTTOM, fill=tk.X)
+        # --- 5. LIVE SENSOR GRAPHS ---
+        graph_frame = ttk.LabelFrame(main_frame, text="5. Live Sensor Graphs (raw values)", padding=6)
+        graph_frame.pack(fill=tk.BOTH, expand=True)
+        for idx in range(self._config.hardware.num_sensors):
+            panel = ttk.LabelFrame(graph_frame, text=f"Sensor C{idx}", padding=3)
+            row, col = divmod(idx, 2)
+            panel.grid(row=row, column=col, sticky=tk.NSEW, padx=3, pady=3)
+            graph_frame.columnconfigure(col, weight=1)
+            graph_frame.rowconfigure(row, weight=1)
+            plot = LiveSensorPlot(
+                panel, idx, self._config.ui.graph_window_s,
+                self._config.ui.graph_max_points, self._config.hardware.adc_max_value,
+            )
+            plot.canvas.pack(fill=tk.BOTH, expand=True)
+            self._plots.append(plot)
 
     # --- SERIAL ACTIONS ---
     def _refresh_serial_ports(self) -> None:
@@ -355,54 +403,119 @@ class PxHandAppWindow:
         self._root.after(0, lambda: self._status_var.set(message))
 
     # --- LOGGER & MERGER ACTIONS ---
-    def _create_workbook(self) -> None:
-        path = self._logger_service.create_session_workbook()
-        self._file_var.set(f"Active File: {path}")
-        self._status_var.set(f"Created workbook: {path.name}")
+    def _sync_capture_controls(self) -> None:
+        state = self._logger_service.state
+        busy = self._save_pending or state != CaptureState.IDLE
+        saving = self._save_pending or state == CaptureState.SAVING
+        self._new_button.configure(state="disabled" if busy else "normal")
+        label = {
+            CaptureState.IDLE: "2. Play",
+            CaptureState.RECORDING: "2. Pause",
+            CaptureState.PAUSED: "2. Resume",
+            CaptureState.SAVING: "Saving...",
+        }[state]
+        self._play_pause_button.configure(
+            text="Saving..." if saving else label,
+            state="disabled" if saving or self._logger_service.current_file is None else "normal",
+        )
+        self._stop_button.configure(
+            state="normal" if busy and not saving else "disabled"
+        )
+        self._merge_button.configure(
+            state="normal" if not busy and self._logger_service.has_saved_samples else "disabled"
+        )
+        for widget in self._metadata_widgets:
+            widget.configure(
+                state="disabled" if busy else (
+                    "readonly" if isinstance(widget, ttk.Combobox) else "normal"
+                )
+            )
 
-    def _start_capture(self) -> None:
-        meta = TrialMetadata(
-            name=self._name_var.get(),
-            dob=self._dob_var.get(),
-            age=self._age_var.get(),
-            description=self._desc_var.get(),
-            movement=self._movement_var.get(),
-            finger=self._finger_var.get(),
-        )
-        _ = self._logger_service.start_capture(
-            metadata=meta,
-            sample_provider=lambda: self._latest_telemetry,
-            on_progress=lambda cur, tot: self._root.after(
-                0,
-                lambda: self._capture_progress_var.set(
-                    f"Capturing: {cur}/{tot} samples..."
-                ),
-            ),
-            on_complete=lambda ok, msg: self._root.after(
-                0, lambda: self._on_capture_complete(ok, msg)
-            ),
-        )
+    def _create_workbook(self) -> None:
+        try:
+            path = self._logger_service.create_session_workbook()
+            self._file_var.set(f"Active File: {path}")
+            self._status_var.set(f"Created workbook: {path.name}")
+            self._capture_progress_var.set("Ready")
+            self._sync_capture_controls()
+        except Exception as exc:
+            messagebox.showwarning("Workbook", str(exc))
+
+    def _toggle_capture(self) -> None:
+        state = self._logger_service.state
+        try:
+            if self._save_pending or state == CaptureState.SAVING:
+                return
+            if state == CaptureState.RECORDING:
+                self._logger_service.pause_capture()
+            elif state == CaptureState.PAUSED:
+                self._logger_service.resume_capture()
+            else:
+                meta = TrialMetadata(
+                    name=self._name_var.get().strip(),
+                    dob=self._dob_var.get().strip(),
+                    age=self._age_var.get().strip(),
+                    description=self._desc_var.get(),
+                    movement=self._movement_var.get(),
+                    finger=self._finger_var.get(),
+                    sensor_position=self._sensor_position_var.get(),
+                )
+                self._logger_service.start_capture(meta)
+            state = self._logger_service.state
+            self._status_var.set("Capture paused" if state == CaptureState.PAUSED else "Recording")
+            self._sync_capture_controls()
+        except Exception as exc:
+            messagebox.showwarning("Capture", str(exc))
+
+    def _stop_capture(self) -> None:
+        if self._save_pending:
+            return
+        try:
+            self._save_pending = True
+            self._logger_service.stop_capture(
+                on_complete=lambda ok, msg: self._save_results.put((ok, msg))
+            )
+            self._capture_progress_var.set("Saving workbook...")
+            self._sync_capture_controls()
+        except Exception as exc:
+            self._save_pending = False
+            self._sync_capture_controls()
+            messagebox.showwarning("Capture", str(exc))
 
     def _on_capture_complete(self, ok: bool, message: str) -> None:
+        self._save_pending = False
         self._capture_progress_var.set(message)
         self._status_var.set(message)
+        self._sync_capture_controls()
         if not ok:
             messagebox.showwarning("Capture", message)
 
-    def _merge_directory(self) -> None:
-        ok, msg, _count = self._merger_service.merge_directory()
-        self._status_var.set(msg)
-        if ok:
+    def _merge_current_workbook(self) -> None:
+        if self._save_pending or self._logger_service.is_capturing:
+            messagebox.showwarning("Merger", "Stop the capture and wait for saving.")
+            return
+        path = self._logger_service.current_file
+        if path is None or not self._logger_service.has_saved_samples:
+            messagebox.showwarning("Merger", "No saved samples in the active workbook.")
+            return
+        try:
+            output = self._merger_service.merge_workbook(path)
+            msg = f"Merged CSV generated: {output.name}"
+            self._status_var.set(msg)
             messagebox.showinfo("Merger", msg)
-        else:
+        except Exception as exc:
+            msg = f"Merge failed: {exc}"
+            self._status_var.set(msg)
             messagebox.showwarning("Merger", msg)
 
     # --- QUEUE POLLING & CLEANUP ---
     def _schedule_queue_poll(self) -> None:
         latest: HandTelemetry | None = None
-        while True:
+        for _ in range(256):
             try:
                 latest = self._data_queue.get_nowait()
+                for plot in self._plots:
+                    plot.add_sample(latest)
             except queue.Empty:
                 break
 
@@ -419,9 +532,32 @@ class PxHandAppWindow:
                     )
             self._raw_line_var.set(latest.raw_line)
 
+        now = time.monotonic()
+        if now - self._last_graph_refresh >= self._config.ui.graph_refresh_ms / 1000:
+            wall_now = time.time()
+            for plot in self._plots:
+                plot.redraw(wall_now)
+            self._last_graph_refresh = now
+
+        if not self._save_pending:
+            state = self._logger_service.state
+            if state in (CaptureState.RECORDING, CaptureState.PAUSED):
+                self._capture_progress_var.set(
+                    f"{state.value.capitalize()}: {self._logger_service.sample_count} samples"
+                )
+        try:
+            ok, msg = self._save_results.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            self._on_capture_complete(ok, msg)
+
         self._root.after(self._config.ui.refresh_rate_ms, self._schedule_queue_poll)
 
     def _on_close(self) -> None:
+        if self._save_pending or self._logger_service.is_capturing:
+            messagebox.showwarning("Capture", "Stop and save the capture before closing.")
+            return
         self._serial_worker.disconnect()
         self._ble_worker.disconnect()
         self._root.destroy()

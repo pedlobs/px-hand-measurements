@@ -28,7 +28,9 @@ class BleWorker:
         ble_config: BleConfig | None = None,
         hw_config: HardwareConfig | None = None,
         on_status_change: Callable[[bool, str], None] | None = None,
+        on_sample: Callable[[HandTelemetry], None] | None = None,
     ) -> None:
+        self._on_sample = on_sample
         self.data_queue: queue.Queue[HandTelemetry] = data_queue
         self._ble_config: BleConfig = ble_config or BleConfig()
         self._hw_config: HardwareConfig = hw_config or HardwareConfig()
@@ -190,6 +192,8 @@ class BleWorker:
 
     def _push_to_queue(self, item: HandTelemetry) -> None:
         """Inserts in the queue and removes the oldest item if full"""
+        if self._on_sample is not None:
+            self._on_sample(item)
         if self.data_queue.full():
             try:
                 _ = self.data_queue.get_nowait()

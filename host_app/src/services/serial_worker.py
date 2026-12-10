@@ -8,6 +8,7 @@ import time
 import serial
 import serial.tools.list_ports
 from typing import cast
+from collections.abc import Callable
 
 from src.config import HardwareConfig, SerialConfig
 from src.models.telemetry import HandTelemetry
@@ -21,7 +22,9 @@ class SerialWorker:
         data_queue: queue.Queue[HandTelemetry],
         serial_config: SerialConfig | None = None,
         hw_config: HardwareConfig | None = None,
+        on_sample: Callable[[HandTelemetry], None] | None = None,
     ) -> None:
+        self.on_sample = on_sample
         self.data_queue: queue.Queue[HandTelemetry]= data_queue
         self._serial_config : SerialConfig = serial_config or SerialConfig()
         self._hw_config : HardwareConfig = hw_config or HardwareConfig()
