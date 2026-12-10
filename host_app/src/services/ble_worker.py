@@ -127,13 +127,15 @@ class BleWorker:
                 device, disconnected_callback=_on_disconnect
             ) as client:
                 self._client = client
-                self._notify_status(
-                    True, f"Connected to {device.name} ({device.address})"
-                )
+
 
                 await client.start_notify(
                     self._ble_config.force_char_uuid,
                     self._notification_handler,
+                )
+
+                self._notify_status(
+                    True, f"Connected to {device.name} ({device.address})"
                 )
 
                 if self._stop_event:
@@ -146,59 +148,87 @@ class BleWorker:
             self._notify_status(False, f"BLE Error: {exc}")
 
     async def _async_read_once(self) -> None:
-        """Performs a single GATT READ and processes the 8-byte payload"""
+        """Perform a GATT read and process the returned samples."""
+
         if self._client and self._client.is_connected:
             try:
                 raw_bytes = await self._client.read_gatt_char(
                     self._ble_config.force_char_uuid
                 )
-                telemetry = self._parse_payload(bytes(raw_bytes))
-                if telemetry:
+
+                for telemetry in self._parse_payload(bytes(raw_bytes)):
                     self._push_to_queue(telemetry)
-            except (BleakError, TimeoutError) as exc:
-                logger.debug("Failed to read GATT characteristic: %s", exc)
+
+            except (BleakError, TimeoutError, OSError) as exc:
+                logger.warning(
+                    "Failed to read GATT characteristic: %s", exc
+                )
+                
     def _notification_handler(
-        self, _characteristic: BleakGATTCharacteristic, data: bytearray
+        self,
+        _characteristic: BleakGATTCharacteristic,
+        data: bytearray,
     ) -> None:
-        """Callback triggered automatically on every BLE NOTIFY packet"""
-        telemetry = self._parse_payload(bytes(data))
-        if telemetry:
+        """Process all samples received in a BLE notification."""
+
+        for telemetry in self._parse_payload(bytes(data)):
             self._push_to_queue(telemetry)
 
-    def _parse_payload(self, payload: bytes) -> HandTelemetry | None:
-        """Unpacks 8 bytes (Little-endian, 4 x uint16) into a HandTelemetry object."""
+    def _parse_payload(self, payload: bytes) -> list[HandTelemetry]:
+        """Decode a BLE packet containing 30 four-channel samples."""
+
         if len(payload) != self._ble_config.payload_size_bytes:
-            return None
+            logger.warning(
+                "Invalid BLE payload size: expected %d, received %d",
+                self._ble_config.payload_size_bytes,
+                len(payload),
+            )
+            return []
 
         try:
-            unpacked = cast(
-                tuple[int, ...],
-                struct.unpack(self._ble_config.struct_format, payload),
-            )
-            sensors = list(unpacked[: self._hw_config.num_sensors])
-            threshold = self._hw_config.led_threshold_default
-            leds = [val >= threshold for val in sensors[: self._hw_config.num_leds]]
-
-            hex_str = payload.hex(" ").upper()
-            raw_line = f"[BLE] {sensors} | HEX: {hex_str}"
-
-            return HandTelemetry(
-                sensors=sensors,
-                leds=leds,
-                raw_line=raw_line,
+            values = struct.unpack(
+                self._ble_config.struct_format,
+                payload,
             )
         except struct.error:
-            return None
+            logger.exception("Failed to decode BLE payload")
+            return []
+
+        num_sensors = self._hw_config.num_sensors
+        threshold = self._hw_config.led_threshold_default
+
+        samples: list[HandTelemetry] = []
+
+        for i in range(0, len(values), num_sensors):
+            sensors = list(values[i:i + num_sensors])
+
+            leds = [
+                val >= threshold
+                for val in sensors[:self._hw_config.num_leds]
+            ]
+
+            samples.append(
+                HandTelemetry(
+                    sensors=sensors,
+                    leds=leds,
+                    raw_line=f"[BLE] {sensors}",
+                )
+            )
+
+        return samples
 
     def _push_to_queue(self, item: HandTelemetry) -> None:
-        """Inserts in the queue and removes the oldest item if full"""
+        """Forward telemetry to the logger and UI queue."""
+
         if self._on_sample is not None:
             self._on_sample(item)
+
         if self.data_queue.full():
             try:
-                _ = self.data_queue.get_nowait()
+                self.data_queue.get_nowait()
             except queue.Empty:
                 pass
+
         self.data_queue.put_nowait(item)
 
     def _notify_status(self, connected: bool, message: str) -> None:
