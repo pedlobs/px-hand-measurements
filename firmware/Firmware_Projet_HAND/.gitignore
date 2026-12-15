@@ -1,0 +1,36 @@
+# STM32CubeIDE builds and local launch settings
+Debug/
+Release/
+build/
+*.o
+*.d
+*.a.tmp
+*.elf
+*.map
+*.list
+*.su
+*.cyclo
+*.hex
+*.bin
+*.launch
+.metadata/
+RemoteSystemsTempFiles/
+.settings/com.st.stm32cube.ide.mcu.sfrview.prefs
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+*.tmp
+*.log
+Thumbs.db
+Desktop.ini
+.DS_Store
+# Python host tools
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.env
