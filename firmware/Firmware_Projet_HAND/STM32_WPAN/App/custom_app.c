@@ -280,21 +280,7 @@ void Custom_Force_Send_Notification(void) /* Property Notification */
 
   if (updateflag != 0)
   {
-    tBleStatus status = Custom_STM_App_Update_Char(
-        CUSTOM_STM_FORCE, (uint8_t *)NotifyCharData);
-
-    if (status == BLE_STATUS_SUCCESS)
-    {
-      ble_update_success++;
-      /* La pile a accepte la mise a jour : batch suivant au prochain cycle. */
-      ble_batch_pending = 0U;
-    }
-    else
-    {
-      /* Ne pas perdre le batch : il sera reessaye au prochain timer. */
-      ble_update_failed++;
-      ble_last_error = (uint8_t)status;
-    }
+    Custom_STM_App_Update_Char(CUSTOM_STM_FORCE, (uint8_t *)NotifyCharData);
   }
 
   /* USER CODE BEGIN Force_NS_Last*/

@@ -218,7 +218,7 @@ Custom_App_ConnHandle_Not_evt_t HandleNotification;
 
 #if (L2CAP_REQUEST_NEW_CONN_PARAM != 0)
 #define SIZE_TAB_CONN_INT            2
-float a_ConnInterval[SIZE_TAB_CONN_INT] = {30, 30}; /* ms */
+float a_ConnInterval[SIZE_TAB_CONN_INT] = {50, 1000}; /* ms */
 uint8_t index_con_int, mutex;
 #endif /* L2CAP_REQUEST_NEW_CONN_PARAM != 0 */
 
@@ -504,22 +504,6 @@ SVCCTL_UserEvtFlowStatus_t SVCCTL_App_Notification(void *p_Pckt)
       /* USER CODE END EVT_LE_META_EVENT */
       switch (p_meta_evt->subevent)
       {
-
-      case HCI_LE_PHY_UPDATE_COMPLETE_SUBEVT_CODE:
-      {
-          hci_le_phy_update_complete_event_rp0 *evt;
-
-          evt = (hci_le_phy_update_complete_event_rp0 *)
-                p_meta_evt->data;
-
-          if (evt->Status == 0)
-          {
-              ble_tx_phy = evt->TX_PHY;
-              ble_rx_phy = evt->RX_PHY;
-          }
-
-          break;
-      }
         case HCI_LE_CONNECTION_UPDATE_COMPLETE_SUBEVT_CODE:
 #if (CFG_DEBUG_APP_TRACE != 0)
           p_connection_update_complete_event = (hci_le_connection_update_complete_event_rp0 *) p_meta_evt->data;
