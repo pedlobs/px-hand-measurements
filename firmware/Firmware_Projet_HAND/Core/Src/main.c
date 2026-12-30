@@ -1,71 +1,20 @@
 /* USER CODE BEGIN Header */
-
-
-
 /**
-
-
-
   ******************************************************************************
-
-
-
   * @file           : main.c
-
-
-
   * @brief          : Main program body
-
-
-
   ******************************************************************************
-
-
-
   * @attention
-
-
-
   *
-
-
-
   * Copyright (c) 2025 STMicroelectronics.
-
-
-
   * All rights reserved.
-
-
-
   *
-
-
-
   * This software is licensed under terms that can be found in the LICENSE file
-
-
-
   * in the root directory of this software component.
-
-
-
   * If no LICENSE file comes with this software, it is provided AS-IS.
-
-
-
   *
-
-
-
   ******************************************************************************
-
-
-
   */
-
-
-
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
@@ -73,46 +22,22 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
-
-
 #include "usbd_cdc_if.h"
-
-
-
 #include "stm32wbxx_ll_hsem.h"
-
-
-
 #include "usbd_cdc.h"
-
-
-
 #include <stdio.h>
-
-
-
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
-
-
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
-
-
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
-
-
-
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
@@ -128,105 +53,30 @@ TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim16;
 
 /* USER CODE BEGIN PV */
-
-
-
 uint16_t force= 0;
-
-
-
 volatile uint16_t adc_ch0, adc_ch1, adc_ch2, adc_ch3;
-
-
-
 uint32_t last_adc_time = 0;
-
-
-
 /* DMA normal : une sequence de 4 conversions par declenchement TIM16 */
-
-
-
 uint16_t adc_dma[4];
-
-
-
 volatile uint8_t adc_busy = 0;
-
-
-
 volatile uint32_t adc_samples = 0;
-
-
-
 volatile uint32_t adc_missed = 0;
-
-
-
 volatile uint32_t adc_errors = 0;
-
-
-
 /* Batch de 16 acquisitions x 4 capteurs = 128 octets */
-
-
-
 #define BATCH_SIZE 16
-
-
-
 uint16_t adc_batch[2][BATCH_SIZE][4];
-
-
-
 volatile uint8_t active_batch = 0;
-
-
-
 volatile uint8_t batch_index = 0;
-
-
-
 volatile uint8_t batch_ready = 0;
-
-
-
 volatile uint8_t ready_batch_index = 0;
-
-
-
 volatile uint32_t batches_ready = 0;
-
-
-
 volatile uint32_t batches_dropped = 0;
-
-
-
 /* Buffer USB persistant : ne pas reutiliser avant la fin du transfert USB */
-
-
-
 static uint8_t usb_tx_buffer[128];
-
-
-
 volatile uint32_t usb_busy_count = 0;
-
-
-
 volatile uint32_t usb_batches_sent = 0;
-
-
-
 /* File d'attente des batches BLE */
-
-
-
 #define BLE_QUEUE_SIZE 16
-
-
-
 #define BLE_BATCH_SAMPLES 30U
 #define BLE_BATCH_BYTES 240U
 
@@ -235,35 +85,14 @@ static uint16_t ble_build_batch[BLE_BATCH_SAMPLES][4];
 static volatile uint8_t ble_build_index = 0;
 
 static uint16_t ble_queue[BLE_QUEUE_SIZE][BLE_BATCH_SAMPLES][4];
-
-
-
 static volatile uint8_t ble_write_index = 0;
-
-
-
 static volatile uint8_t ble_read_index = 0;
-
-
-
 static volatile uint8_t ble_queue_count = 0;
-
-
-
 volatile uint32_t ble_batches_dropped = 0;
-
-
-
 volatile uint32_t ble_batches_taken = 0;
-
-
-
 /* Active uniquement apres abonnement aux notifications Force_Data */
 
 volatile uint8_t ble_stream_enabled = 0;
-
-
-
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -279,96 +108,30 @@ static void MX_RTC_Init(void);
 static void MX_TIM16_Init(void);
 static void MX_RF_Init(void);
 /* USER CODE BEGIN PFP */
-
-
-
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
-
-
 uint8_t ConvCompleted = 0;
-
-
-
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
-
-
-
 {
-
-
-
     if (hadc->Instance != ADC1)
-
-
-
     {
-
-
-
         return;
-
-
-
     }
-
-
-
     /* Fin des 4 conversions transferees par DMA */
-
-
-
     adc_ch0 = adc_dma[0];
-
-
-
     adc_ch1 = adc_dma[1];
-
-
-
     adc_ch2 = adc_dma[2];
-
-
-
     adc_ch3 = adc_dma[3];
-
-
-
     /* Copie dans le batch de 16 acquisitions */
-
-
-
     adc_batch[active_batch][batch_index][0] = adc_ch0;
-
-
-
     adc_batch[active_batch][batch_index][1] = adc_ch1;
-
-
-
     adc_batch[active_batch][batch_index][2] = adc_ch2;
-
-
-
     adc_batch[active_batch][batch_index][3] = adc_ch3;
-
-
-
     batch_index++;
-
-
-
     adc_samples++;
-
-
-
     ConvCompleted = 1;
-
-
-
     /* Former 30 acquisitions BLE sans modifier le batch USB de 16. */
     if (ble_stream_enabled == 1U)
     {
@@ -401,115 +164,34 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
         }
     }
 
-
-
-
     if (batch_index >= BATCH_SIZE)
-
-
-
     {
-
-
-
         batch_index = 0;
 
 
-
-
-
         /* Gestion du double buffer USB existant */
-
-
-
         if (batch_ready == 0)
-
-
-
         {
-
-
-
             ready_batch_index = active_batch;
-
-
-
             batch_ready = 1;
-
-
-
             batches_ready++;
-
-
-
             active_batch = 1 - active_batch;
-
-
-
         }
-
-
-
         else
-
-
-
         {
-
-
-
             batches_dropped++;
-
-
-
         }
-
-
-
     }
-
-
-
     adc_busy = 0;
-
-
-
 }
-
-
-
 void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
-
-
-
 {
-
-
-
     if (hadc->Instance == ADC1)
-
-
-
     {
-
-
-
         adc_errors++;
-
-
-
         adc_busy = 0;
-
-
-
     }
-
-
-
 }
-
-
-
 /* USER CODE END 0 */
 
 /**
@@ -520,9 +202,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
-
-
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -533,9 +212,6 @@ int main(void)
   MX_APPE_Config();
 
   /* USER CODE BEGIN Init */
-
-
-
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -548,29 +224,11 @@ int main(void)
   MX_IPCC_Init();
 
   /* USER CODE BEGIN SysInit */
-
-
-
   __HAL_RCC_HSEM_CLK_ENABLE();
-
-
-
   if (LL_HSEM_1StepLock(HSEM, 5) != 0U)
-
-
-
   {
-
-
-
       Error_Handler();
-
-
-
   }
-
-
-
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -599,299 +257,83 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-
-
-
   if (HAL_TIM_Base_Start_IT(&htim16) != HAL_OK)
-
-
-
   {
-
-
-
     Error_Handler();
-
-
-
   }
-
-
-
   while (1)
-
-
-
   {
-
-
-
     /* USER CODE END WHILE */
     MX_APPE_Process();
 
     /* USER CODE BEGIN 3 */
-
-
-
     /* Transmission du batch complet par USB CDC */
-
-
-
     if (batch_ready == 1U)
-
-
-
     {
-
-
-
         extern USBD_HandleTypeDef hUsbDeviceFS;
-
-
-
         USBD_CDC_HandleTypeDef *cdc =
-
-
-
             (USBD_CDC_HandleTypeDef *)hUsbDeviceFS.pClassData;
-
-
-
         /* L'USB doit avoir fini la transmission precedente. */
-
-
-
         if (cdc != NULL && cdc->TxState == 0U)
-
-
-
         {
-
-
-
             /* Copier les 128 octets dans un buffer USB independant. */
-
-
-
             const uint8_t *src = (const uint8_t *)adc_batch[ready_batch_index];
-
-
-
             for (int i = 0; i < 128; i++)
-
-
-
             {
-
-
-
                 usb_tx_buffer[i] = src[i];
-
-
-
             }
-
-
-
             /* Liberer le buffer ADC seulement apres acceptation par USB. */
-
-
-
             if (CDC_Transmit_FS(usb_tx_buffer, sizeof(usb_tx_buffer)) == USBD_OK)
-
-
-
             {
-
-
-
                 batch_ready = 0;
-
-
-
                 usb_batches_sent++;
-
-
-
             }
-
-
-
             else
-
-
-
             {
-
-
-
                 usb_busy_count++;
-
-
-
             }
-
-
-
         }
-
-
-
     }
-
-
-
     if (HAL_GetTick() - last_adc_time >= 50)
-
-
-
     {
-
-
-
         last_adc_time = HAL_GetTick();
-
-
-
         // Lecture des 4 canaux ADC
-
-
-
         // CH0 (PC0)
-
-
-
         // CH1 (PC1)
-
-
-
         // CH2 (PA0)
-
-
-
         // CH3 (PA1)
-
-
-
         // Les valeurs sont maintenant acquises par TIM16 + ADC + DMA.
-
-
-
         uint16_t adc[4];
-
-
-
         /* Copie coherente des dernieres valeurs acquises */
-
-
-
         uint32_t primask = __get_PRIMASK();
-
-
-
         __disable_irq();
-
-
-
         adc[0] = adc_ch0;
-
-
-
         adc[1] = adc_ch1;
-
-
-
         adc[2] = adc_ch2;
-
-
-
         adc[3] = adc_ch3;
-
-
-
         __set_PRIMASK(primask);
-
-
-
         // Transmission USB CDC
-
-
-
         // Les lignes ASCII C0=... ont ete supprimees : USB envoie desormais
-
-
-
         // exclusivement les batches binaires de 128 octets ci-dessus.
-
-
-
         // Mise à jour PWM
-
-
-
         uint16_t pwm[4];
-
-
-
         for (int i = 0; i < 4; i++)
-
-
-
         {
-
-
-
             if (adc[i] <= 2000)
-
-
-
             {
-
-
-
                 pwm[i] = 0;
-
-
-
             }
-
-
-
             else
-
-
-
             {
-
-
-
                 pwm[i] = (uint16_t)(
-
-
-
                     ((uint32_t)(adc[i] - 2000) * 65535U) / 2095U
-
-
-
                 );
-
-
-
             }
-
-
-
         }
-
-
-
   __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pwm[0]);
   __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, pwm[1]);
   __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, pwm[2]);
   __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_4, pwm[3]);
-
-
-
     }
   }
 
@@ -993,9 +435,6 @@ void PeriphCommonClock_Config(void)
     Error_Handler();
   }
   /* USER CODE BEGIN Smps */
-
-
-
   /* USER CODE END Smps */
 }
 
@@ -1008,17 +447,11 @@ static void MX_ADC1_Init(void)
 {
 
   /* USER CODE BEGIN ADC1_Init 0 */
-
-
-
   /* USER CODE END ADC1_Init 0 */
 
   ADC_ChannelConfTypeDef sConfig = {0};
 
   /* USER CODE BEGIN ADC1_Init 1 */
-
-
-
   /* USER CODE END ADC1_Init 1 */
 
   /** Common config
@@ -1083,9 +516,6 @@ static void MX_ADC1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN ADC1_Init 2 */
-
-
-
   /* USER CODE END ADC1_Init 2 */
 
 }
@@ -1099,15 +529,9 @@ static void MX_IPCC_Init(void)
 {
 
   /* USER CODE BEGIN IPCC_Init 0 */
-
-
-
   /* USER CODE END IPCC_Init 0 */
 
   /* USER CODE BEGIN IPCC_Init 1 */
-
-
-
   /* USER CODE END IPCC_Init 1 */
   hipcc.Instance = IPCC;
   if (HAL_IPCC_Init(&hipcc) != HAL_OK)
@@ -1115,9 +539,6 @@ static void MX_IPCC_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN IPCC_Init 2 */
-
-
-
   /* USER CODE END IPCC_Init 2 */
 
 }
@@ -1131,20 +552,11 @@ static void MX_RF_Init(void)
 {
 
   /* USER CODE BEGIN RF_Init 0 */
-
-
-
   /* USER CODE END RF_Init 0 */
 
   /* USER CODE BEGIN RF_Init 1 */
-
-
-
   /* USER CODE END RF_Init 1 */
   /* USER CODE BEGIN RF_Init 2 */
-
-
-
   /* USER CODE END RF_Init 2 */
 
 }
@@ -1158,15 +570,9 @@ static void MX_RTC_Init(void)
 {
 
   /* USER CODE BEGIN RTC_Init 0 */
-
-
-
   /* USER CODE END RTC_Init 0 */
 
   /* USER CODE BEGIN RTC_Init 1 */
-
-
-
   /* USER CODE END RTC_Init 1 */
 
   /** Initialize RTC Only
@@ -1191,9 +597,6 @@ static void MX_RTC_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN RTC_Init 2 */
-
-
-
   /* USER CODE END RTC_Init 2 */
 
 }
@@ -1207,9 +610,6 @@ static void MX_TIM1_Init(void)
 {
 
   /* USER CODE BEGIN TIM1_Init 0 */
-
-
-
   /* USER CODE END TIM1_Init 0 */
 
   TIM_ClockConfigTypeDef sClockSourceConfig = {0};
@@ -1218,9 +618,6 @@ static void MX_TIM1_Init(void)
   TIM_BreakDeadTimeConfigTypeDef sBreakDeadTimeConfig = {0};
 
   /* USER CODE BEGIN TIM1_Init 1 */
-
-
-
   /* USER CODE END TIM1_Init 1 */
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 0;
@@ -1282,9 +679,6 @@ static void MX_TIM1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN TIM1_Init 2 */
-
-
-
   /* USER CODE END TIM1_Init 2 */
   HAL_TIM_MspPostInit(&htim1);
 
@@ -1299,9 +693,6 @@ static void MX_TIM2_Init(void)
 {
 
   /* USER CODE BEGIN TIM2_Init 0 */
-
-
-
   /* USER CODE END TIM2_Init 0 */
 
   TIM_ClockConfigTypeDef sClockSourceConfig = {0};
@@ -1309,9 +700,6 @@ static void MX_TIM2_Init(void)
   TIM_OC_InitTypeDef sConfigOC = {0};
 
   /* USER CODE BEGIN TIM2_Init 1 */
-
-
-
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
   htim2.Init.Prescaler = 0;
@@ -1351,9 +739,6 @@ static void MX_TIM2_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN TIM2_Init 2 */
-
-
-
   /* USER CODE END TIM2_Init 2 */
   HAL_TIM_MspPostInit(&htim2);
 
@@ -1368,15 +753,9 @@ static void MX_TIM16_Init(void)
 {
 
   /* USER CODE BEGIN TIM16_Init 0 */
-
-
-
   /* USER CODE END TIM16_Init 0 */
 
   /* USER CODE BEGIN TIM16_Init 1 */
-
-
-
   /* USER CODE END TIM16_Init 1 */
   htim16.Instance = TIM16;
   htim16.Init.Prescaler = 63;
@@ -1390,9 +769,6 @@ static void MX_TIM16_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN TIM16_Init 2 */
-
-
-
   /* USER CODE END TIM16_Init 2 */
 
 }
@@ -1422,9 +798,6 @@ static void MX_DMA_Init(void)
 static void MX_GPIO_Init(void)
 {
   /* USER CODE BEGIN MX_GPIO_Init_1 */
-
-
-
   /* USER CODE END MX_GPIO_Init_1 */
 
   /* GPIO Ports Clock Enable */
@@ -1433,16 +806,10 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOA_CLK_ENABLE();
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
-
-
-
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
-
-
-
 /* Activation/desactivation par custom_app.c (notifications Force_Data). */
 
 void HAND_BLE_SetStreaming(uint8_t enabled)
@@ -1452,13 +819,7 @@ void HAND_BLE_SetStreaming(uint8_t enabled)
     uint32_t primask = __get_PRIMASK();
 
     __disable_irq();
-
-
-
     ble_stream_enabled = (enabled != 0U) ? 1U : 0U;
-
-
-
     /* Vider les anciens batches a chaque changement d'etat. */
 
     ble_write_index = 0;
@@ -1466,13 +827,7 @@ void HAND_BLE_SetStreaming(uint8_t enabled)
     ble_read_index = 0;
 
     ble_queue_count = 0;
-
-
-
     ble_build_index = 0;
-
-
-
     if (ble_stream_enabled == 1U)
 
     {
@@ -1482,197 +837,56 @@ void HAND_BLE_SetStreaming(uint8_t enabled)
         ble_batches_dropped = 0;
 
         ble_batches_taken = 0;
-
-
-
     }
-
-
-
     __set_PRIMASK(primask);
 
 }
-
-
-
 uint8_t HAND_BLE_GetBatch(uint8_t *destination)
-
-
-
 {
-
-
-
     if (destination == NULL)
-
-
-
     {
-
-
-
         return 0;
-
-
-
     }
-
-
-
     uint8_t result = 0;
-
-
-
     uint32_t primask = __get_PRIMASK();
-
-
-
     __disable_irq();
-
-
-
     if (ble_queue_count > 0)
-
-
-
     {
-
-
-
         const uint8_t *source =
-
-
-
             (const uint8_t *)ble_queue[ble_read_index];
-
-
-
         for (uint32_t i = 0; i < BLE_BATCH_BYTES; i++)
-
-
-
         {
-
-
-
             destination[i] = source[i];
-
-
-
         }
-
-
-
         ble_read_index =
-
-
-
             (ble_read_index + 1) % BLE_QUEUE_SIZE;
-
-
-
         ble_queue_count--;
 
         ble_batches_taken++;
-
-
-
         result = 1;
-
-
-
     }
-
-
-
     __set_PRIMASK(primask);
-
-
-
     return result;
-
-
-
 }
-
-
-
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
-
-
-
 {
-
-
-
     if (htim->Instance == TIM16)
-
-
-
     {
-
-
-
         if (adc_busy == 0)
-
-
-
         {
-
-
-
             adc_busy = 1;
-
-
-
             if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_dma, 4) != HAL_OK)
-
-
-
             {
-
-
-
                 adc_busy = 0;
-
-
-
                 adc_missed++;
-
-
-
             }
-
-
-
         }
-
-
-
         else
-
-
-
         {
-
-
-
             adc_missed++;
-
-
-
         }
-
-
-
     }
-
-
-
 }
-
-
-
 /* USER CODE END 4 */
 
 /**
@@ -1682,29 +896,11 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-
-
-
   /* User can add his own implementation to report the HAL error return state */
-
-
-
   __disable_irq();
-
-
-
   while (1)
-
-
-
   {
-
-
-
   }
-
-
-
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
@@ -1718,17 +914,8 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-
-
-
   /* User can add his own implementation to report the file name and line number,
-
-
-
      ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
-
-
-
   /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */
