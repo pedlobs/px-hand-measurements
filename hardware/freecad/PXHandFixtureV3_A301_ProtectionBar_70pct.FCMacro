@@ -1,0 +1,880 @@
+# -*- coding: utf-8 -*-
+"""
+PX-HAND Finger Fixture V3 - A301 upper protection bar preview
+
+This macro creates a FreeCAD preview of the V3 A301 architecture with a visible transverse upper protection bar:
+- existing perforated base and schematic finger references (reference only)
+- each vertical support with a wider foot and two locating pegs
+- reinforced upright wall and two vertical guide ribs
+- a separate sliding carriage with four captured roller placeholders
+- a side locking screw / hand knob concept
+- a sensor mounting cradle and a non-printing sensor placeholder
+
+IMPORTANT:
+This is a design preview, NOT a dimensionally validated, print-ready design.
+The existing base is represented only as assembly context. Its measured thickness
+and hole diameter are entered below, but the hole pitch is still provisional.
+The FlexiForce A301 film is modeled to its published physical dimensions; its exact
+outline, pin cross-section, lead attachment, holder clearances, roller hardware,
+fasteners, and printer/material tolerances still require validation before STL.
+The sensor's active-area position on the rounded end is estimated from the
+manufacturer's actual-size illustration and is exposed as an editable parameter.
+
+Run from FreeCAD using Macro -> Macros... -> Execute.
+"""
+
+import math
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+from FreeCAD import Vector
+
+# -----------------------------------------------------------------------------
+# PROVISIONAL PARAMETERS (verify against the real plate and real sensor)
+# -----------------------------------------------------------------------------
+HOLE_DIAMETER = 1.09             # user's measured value; confirm before final fit
+HOLE_PITCH = 10.5                 # retained V2 layout assumption; NOT yet measured
+HOLE_EDGE_GAP = HOLE_PITCH - HOLE_DIAMETER
+EDGE_MARGIN = 10.0
+GRID_ROWS = 12
+GRID_COLUMNS = 8
+BASE_THICKNESS = 2.8             # user's measured existing plate thickness
+
+SUPPORT_ROW = 6
+SUPPORT_COLUMNS = (1, 3, 5)
+SUPPORT_WIDTH = 20.0              # wider wall carries the rear cable-guide ribs
+SUPPORT_THICKNESS = 4.0
+SUPPORT_HEIGHT = 40.0
+
+# New mounting foot: two locating pegs use two adjacent staggered-grid holes.
+FOOT_WIDTH = 20.5                 # centered below the widened upright
+FOOT_DEPTH = 17.0
+FOOT_THICKNESS = 3.0
+PEG_DIAMETER = 0.85              # preview fit for measured Ø1.09 holes; validate printability
+
+# Vertical guides and carriage.
+RAIL_WIDTH = 2.6
+RAIL_DEPTH = 8.0
+RAIL_HEIGHT_MARGIN = 2.0
+CARRIAGE_WIDTH = 17.0
+CARRIAGE_DEPTH = 8.5
+CARRIAGE_HEIGHT = 12.0
+RAIL_CENTER_OFFSET_X = 2.5
+ROLLER_DIAMETER = 4.0
+ROLLER_WIDTH = 3.0
+ROLLER_AXLE_DIAMETER = 3.0       # M3 hardware placeholder
+ROLLER_Z_OFFSETS = (2.6, 9.4)   # lower and upper rollers in carriage
+
+# Locking screw concept. M4 hardware is a provisional choice, not confirmed.
+LOCK_SCREW_DIAMETER = 4.0
+LOCK_SCREW_CLEARANCE = 4.4
+LOCK_KNOB_DIAMETER = 11.0
+LOCK_KNOB_WIDTH = 3.6
+LOCK_NUT_AF = 7.0                # nominal M4 hex nut pocket; verify chosen nut
+LOCK_NUT_THICKNESS = 3.2
+
+# FlexiForce A301 physical model (film lies in the X-Z plane; finger presses +Y).
+A301_BODY_WIDTH = 14.0
+A301_BODY_LENGTH = 25.4          # excludes the projecting pins
+A301_FILM_THICKNESS = 0.203
+A301_SENSING_AREA_DIAMETER = 9.53
+A301_PIN_SPACING = 2.54
+A301_PIN_LENGTH = 6.0            # approximate length from the datasheet
+A301_PIN_SECTION = 0.64          # visual proxy; exact square-pin section not dimensioned here
+A301_ACTIVE_CENTER_FROM_ROUNDED_END = 7.0  # geometric estimate from actual-size illustration
+SENSOR_CENTER_HEIGHT = 10.0      # active-area center; preserves the V2 finger contact height
+
+# Printed cradle: flat backing plus a visible transverse bar across the upper
+# non-sensitive end of the sensor. Bar height is enlarged 70% (4.0 -> 6.8 mm).
+# A circular relief is cut into the bar where its extended lower edge would
+# otherwise encroach on the A301 active sensing circle.
+A301_BACKER_DEPTH = 1.6
+A301_BACKER_SIDE_MARGIN = 0.8
+A301_TOP_BAR_DEPTH = 1.2
+A301_TOP_BAR_HEIGHT = 6.8  # increased 70% downward from the 4.0 mm version
+A301_TOP_BAR_TOP_CLEARANCE = 0.8  # open entrance below the sensor terminal edge/pins
+A301_SLIDE_CLEARANCE = 0.40       # nominal free gap in front of film for vertical insertion
+
+# Rear cable channel: 16 mm clear space between the inside faces of two ribs.
+CABLE_CHANNEL_CLEAR_WIDTH = 16.0
+CABLE_GUIDE_RIB_WIDTH = 2.0
+CABLE_GUIDE_RIB_DEPTH = 2.0
+CABLE_GUIDE_CENTER_OFFSET_X = (CABLE_CHANNEL_CLEAR_WIDTH + CABLE_GUIDE_RIB_WIDTH) / 2.0
+
+# Optional short wire stubs for visual context only; not a connector specification.
+A301_WIRE_DIAMETER = 1.24         # based on the user's cable measurement
+A301_WIRE_STUB_LENGTH = 6.0      # illustrative length only; routing remains to be designed
+
+# Finger references, retained from V2 for visual context only.
+FINGER_RADIUS = 7.5
+JOINT_RADIUS = 4.5
+DIP_FROM_TIP = 0.30
+PIP_FROM_TIP = 0.62
+
+# Display colors.
+COLOR_BASE = (0.72, 0.75, 0.80)
+COLOR_SUPPORT = (0.83, 0.70, 0.35)
+COLOR_RAIL = (0.30, 0.33, 0.37)
+COLOR_CARRIAGE = (0.28, 0.52, 0.78)
+COLOR_ROLLER = (0.20, 0.22, 0.25)
+COLOR_HARDWARE = (0.62, 0.64, 0.68)
+COLOR_KNOB = (0.50, 0.52, 0.55)
+COLOR_SENSOR_MOUNT = (0.32, 0.62, 0.58)
+COLOR_SENSOR_REFERENCE = (0.91, 0.84, 0.66)
+COLOR_SENSOR_ACTIVE = (0.20, 0.22, 0.23)
+COLOR_SENSOR_ACTIVE_CENTER = (0.69, 0.68, 0.62)
+COLOR_SENSOR_PINS = (0.78, 0.62, 0.27)
+COLOR_WIRE_RED = (0.78, 0.18, 0.16)
+COLOR_WIRE_BLACK = (0.16, 0.17, 0.19)
+COLOR_FINGER = (0.88, 0.68, 0.55)
+COLOR_JOINT = (0.95, 0.55, 0.12)
+
+# -----------------------------------------------------------------------------
+# Derived base dimensions, matching the V2 grid layout.
+# -----------------------------------------------------------------------------
+hole_radius = HOLE_DIAMETER / 2.0
+hole_pitch = HOLE_DIAMETER + HOLE_EDGE_GAP
+row_pitch = hole_pitch * math.sqrt(3.0) / 2.0
+first_center = EDGE_MARGIN + hole_radius
+base_length = (
+    2.0 * EDGE_MARGIN
+    + HOLE_DIAMETER
+    + (GRID_COLUMNS - 1) * hole_pitch
+    + hole_pitch / 2.0
+)
+base_width = (
+    2.0 * EDGE_MARGIN
+    + HOLE_DIAMETER
+    + (GRID_ROWS - 1) * row_pitch
+)
+
+# Create a unique document name without overwriting an open document.
+document_stem = "PXHandFingerFixtureV3Preview"
+document_name = document_stem
+suffix = 2
+while document_name in App.listDocuments():
+    document_name = "{}{}".format(document_stem, suffix)
+    suffix += 1
+
+doc = App.newDocument(document_name)
+assembly = doc.addObject("App::Part", "HandMeasurementFixtureV3")
+assembly.Label = "PX-HAND Finger Fixture V3 - preliminary mechanical concept"
+
+
+def add_group(name, label, parent):
+    group = doc.addObject("App::Part", name)
+    group.Label = label
+    parent.addObject(group)
+    return group
+
+
+def add_feature(parent, name, label, shape, color, transparency=0):
+    feature = doc.addObject("Part::Feature", name)
+    feature.Label = label
+    feature.Shape = shape
+    feature.ViewObject.ShapeColor = color
+    feature.ViewObject.LineColor = (0.12, 0.12, 0.12)
+    if transparency:
+        feature.ViewObject.Transparency = int(transparency)
+    parent.addObject(feature)
+    return feature
+
+
+def make_cylinder(radius, height, base, direction):
+    return Part.makeCylinder(radius, height, base, direction)
+
+
+def make_yz_prism(x_start, points_yz, width_x):
+    """Create a triangular prism from a polygon lying in a constant-X plane."""
+    points = [Vector(x_start, p[0], p[1]) for p in points_yz]
+    points.append(points[0])
+    wire = Part.makePolygon(points)
+    face = Part.Face(wire)
+    return face.extrude(Vector(width_x, 0, 0))
+
+
+def make_hex_prism_x(x_start, length_x, center_y, center_z, across_flats):
+    """Hexagonal nut pocket, with its axis parallel to X."""
+    radius = across_flats / math.sqrt(3.0)
+    points = []
+    for i in range(6):
+        angle = math.radians(30.0 + i * 60.0)
+        points.append(Vector(
+            x_start,
+            center_y + radius * math.cos(angle),
+            center_z + radius * math.sin(angle),
+        ))
+    points.append(points[0])
+    wire = Part.makePolygon(points)
+    face = Part.Face(wire)
+    return face.extrude(Vector(length_x, 0, 0))
+
+
+# -----------------------------------------------------------------------------
+# Existing perforated base - retained for assembly context, not for printing.
+# -----------------------------------------------------------------------------
+base_shape = Part.makeBox(base_length, base_width, BASE_THICKNESS)
+for row in range(GRID_ROWS):
+    y = first_center + row * row_pitch
+    x_offset = hole_pitch / 2.0 if row % 2 else 0.0
+    for column in range(GRID_COLUMNS):
+        x = first_center + x_offset + column * hole_pitch
+        cutter = make_cylinder(
+            hole_radius,
+            BASE_THICKNESS + 2.0,
+            Vector(x, y, -1.0),
+            Vector(0, 0, 1),
+        )
+        base_shape = base_shape.cut(cutter)
+
+base_group = add_group("BaseReference", "REFERENCE ONLY - existing perforated base", assembly)
+add_feature(
+    base_group,
+    "PerforatedBaseReference",
+    "Existing base - reference only, do not print",
+    base_shape.removeSplitter(),
+    COLOR_BASE,
+)
+
+# -----------------------------------------------------------------------------
+# Support assemblies, three positions as in V2.
+# -----------------------------------------------------------------------------
+support_y = first_center + SUPPORT_ROW * row_pitch
+row_offset = hole_pitch / 2.0 if SUPPORT_ROW % 2 else 0.0
+support_top_z = BASE_THICKNESS + FOOT_THICKNESS + SUPPORT_HEIGHT
+sensor_center_z = BASE_THICKNESS + SENSOR_CENTER_HEIGHT
+
+for index, column in enumerate(SUPPORT_COLUMNS, start=1):
+    center_x = first_center + row_offset + column * hole_pitch
+
+    support_group = add_group(
+        "VerticalSupportV3_{}".format(index),
+        "V3 vertical support {} - adjustable position".format(index),
+        assembly,
+    )
+
+    foot_z = BASE_THICKNESS
+    wall_z = BASE_THICKNESS + FOOT_THICKNESS
+
+    # The second peg is in the next staggered row (x + half pitch, y + row pitch).
+    # The two pegs resist rotation better than the single V2 peg.
+    foot = Part.makeBox(
+        FOOT_WIDTH,
+        FOOT_DEPTH,
+        FOOT_THICKNESS,
+        Vector(center_x - FOOT_WIDTH / 2.0, support_y - 4.0, foot_z),
+    )
+    peg_1 = make_cylinder(
+        PEG_DIAMETER / 2.0,
+        BASE_THICKNESS,
+        Vector(center_x, support_y, 0),
+        Vector(0, 0, 1),
+    )
+    peg_2 = make_cylinder(
+        PEG_DIAMETER / 2.0,
+        BASE_THICKNESS,
+        Vector(center_x + hole_pitch / 2.0, support_y + row_pitch, 0),
+        Vector(0, 0, 1),
+    )
+
+    upright = Part.makeBox(
+        SUPPORT_WIDTH,
+        SUPPORT_THICKNESS,
+        SUPPORT_HEIGHT,
+        Vector(
+            center_x - SUPPORT_WIDTH / 2.0,
+            support_y - SUPPORT_THICKNESS / 2.0,
+            wall_z,
+        ),
+    )
+
+    # Two triangular ribs reinforce the lower wall-to-foot transition.
+    rib_points = [
+        (support_y - SUPPORT_THICKNESS / 2.0, wall_z),
+        (support_y + 8.5, wall_z),
+        (support_y - SUPPORT_THICKNESS / 2.0, wall_z + 16.0),
+    ]
+    rib_left = make_yz_prism(center_x - 5.7, rib_points, 2.0)
+    rib_right = make_yz_prism(center_x + 3.7, rib_points, 2.0)
+
+    wall_and_foot = foot.fuse(upright).fuse(peg_1).fuse(peg_2)
+    wall_and_foot = wall_and_foot.fuse(rib_left).fuse(rib_right).removeSplitter()
+
+    # Two vertical rectangular guide ribs are fused into the support so they
+    # print as one structural part rather than requiring a separate attachment.
+    rail_z = wall_z + RAIL_HEIGHT_MARGIN
+    rail_height = SUPPORT_HEIGHT - 2.0 * RAIL_HEIGHT_MARGIN
+    rail_centers = (
+        center_x - RAIL_CENTER_OFFSET_X,
+        center_x + RAIL_CENTER_OFFSET_X,
+    )
+    rail_shapes = []
+    for rail_x in rail_centers:
+        rail_shapes.append(Part.makeBox(
+            RAIL_WIDTH,
+            RAIL_DEPTH,
+            rail_height,
+            Vector(
+                rail_x - RAIL_WIDTH / 2.0,
+                support_y + SUPPORT_THICKNESS / 2.0,
+                rail_z,
+            ),
+        ))
+    for rail_shape in rail_shapes:
+        wall_and_foot = wall_and_foot.fuse(rail_shape)
+
+    # Two rear cable-guide ribs leave exactly 16 mm clear between their inner faces.
+    # They are on the back of the upright, so they do not interfere with the
+    # front sliding carriage, rollers or the sensor contact surface.
+    cable_guide_centers = (
+        center_x - CABLE_GUIDE_CENTER_OFFSET_X,
+        center_x + CABLE_GUIDE_CENTER_OFFSET_X,
+    )
+    cable_guide_y = support_y - SUPPORT_THICKNESS / 2.0 - CABLE_GUIDE_RIB_DEPTH
+    for guide_x in cable_guide_centers:
+        cable_guide = Part.makeBox(
+            CABLE_GUIDE_RIB_WIDTH,
+            CABLE_GUIDE_RIB_DEPTH,
+            rail_height,
+            Vector(
+                guide_x - CABLE_GUIDE_RIB_WIDTH / 2.0,
+                cable_guide_y,
+                rail_z,
+            ),
+        )
+        wall_and_foot = wall_and_foot.fuse(cable_guide)
+    wall_and_foot = wall_and_foot.removeSplitter()
+
+    add_feature(
+        support_group,
+        "ReinforcedSupportBodyV3_{}".format(index),
+        "One-piece reinforced wall, 16 mm rear cable channel, carriage guides, wide foot and two pegs {} - PRINT CANDIDATE".format(index),
+        wall_and_foot,
+        COLOR_SUPPORT,
+    )
+
+    # -------------------------------------------------------------------------
+    # Sliding carriage assembly. Move this group vertically in FreeCAD to preview.
+    # -------------------------------------------------------------------------
+    carriage_group = add_group(
+        "SensorCarriageV3_{}".format(index),
+        "V3 sliding sensor carriage {} - move vertically".format(index),
+        support_group,
+    )
+    carriage_z = sensor_center_z - CARRIAGE_HEIGHT / 2.0
+    # The carriage sits directly in front of the wall; its rear channels
+    # capture most of the 8 mm-deep guide ribs.
+    carriage_y = support_y + SUPPORT_THICKNESS / 2.0
+    body = Part.makeBox(
+        CARRIAGE_WIDTH,
+        CARRIAGE_DEPTH,
+        CARRIAGE_HEIGHT,
+        Vector(center_x - CARRIAGE_WIDTH / 2.0, carriage_y, carriage_z),
+    )
+
+    # Relief channels in the back of the carriage receive the two guide ribs.
+    for rail_x in rail_centers:
+        channel = Part.makeBox(
+            RAIL_WIDTH + 0.5,
+            RAIL_DEPTH + 0.5,
+            CARRIAGE_HEIGHT + 0.3,
+            Vector(
+                rail_x - (RAIL_WIDTH + 0.5) / 2.0,
+                carriage_y - 0.1,
+                carriage_z - 0.15,
+            ),
+        )
+        body = body.cut(channel)
+
+    roller_radius = ROLLER_DIAMETER / 2.0
+    wheel_centers = []
+    for rail_x, side in ((rail_centers[0], -1.0), (rail_centers[1], 1.0)):
+        wheel_x = rail_x + side * (RAIL_WIDTH / 2.0 + roller_radius)
+        for z_offset in ROLLER_Z_OFFSETS:
+            wheel_z = carriage_z + z_offset
+            wheel_centers.append((wheel_x, wheel_z))
+            # Recess around each wheel, plus a clearance hole for an M3 axle.
+            wheel_recess = make_cylinder(
+                roller_radius + 0.18,
+                ROLLER_WIDTH + 0.6,
+                Vector(wheel_x, support_y + 3.8, wheel_z),
+                Vector(0, 1, 0),
+            )
+            axle_hole = make_cylinder(
+                (ROLLER_AXLE_DIAMETER + 0.35) / 2.0,
+                CARRIAGE_DEPTH + 0.4,
+                Vector(wheel_x, support_y + 3.8, wheel_z),
+                Vector(0, 1, 0),
+            )
+            body = body.cut(wheel_recess).cut(axle_hole)
+
+    # Side bore for the M4 locking screw and a hexagonal nut trap.
+    # The screw axis is placed within the rail depth so the shoe can press
+    # against the outside face of the right-hand guide rib.
+    lock_y = carriage_y + CARRIAGE_DEPTH / 2.0
+    lock_z = carriage_z + CARRIAGE_HEIGHT / 2.0
+    lock_contact_x = center_x + RAIL_CENTER_OFFSET_X + RAIL_WIDTH / 2.0 + 1.0
+    lock_bore = make_cylinder(
+        LOCK_SCREW_CLEARANCE / 2.0,
+        CARRIAGE_WIDTH / 2.0 - lock_contact_x + center_x + 0.2,
+        Vector(lock_contact_x - 0.1, lock_y, lock_z),
+        Vector(1, 0, 0),
+    )
+    body = body.cut(lock_bore)
+    nut_pocket = make_hex_prism_x(
+        center_x + CARRIAGE_WIDTH / 2.0 - LOCK_NUT_THICKNESS - 0.2,
+        LOCK_NUT_THICKNESS,
+        lock_y,
+        lock_z,
+        LOCK_NUT_AF + 0.25,
+    )
+    body = body.cut(nut_pocket).removeSplitter()
+
+    add_feature(
+        carriage_group,
+        "CarriageBodyV3_{}".format(index),
+        "Carriage body with rail channels, roller seats and M4 nut trap {} - PRINT CANDIDATE".format(index),
+        body,
+        COLOR_CARRIAGE,
+    )
+
+    # Four ring rollers (two per guide, upper and lower). These are separate parts.
+    roller_shapes = []
+    axle_shapes = []
+    for wheel_x, wheel_z in wheel_centers:
+        outer = make_cylinder(
+            roller_radius,
+            ROLLER_WIDTH,
+            Vector(wheel_x, support_y + 2.4, wheel_z),
+            Vector(0, 1, 0),
+        )
+        inner = make_cylinder(
+            (ROLLER_AXLE_DIAMETER + 0.35) / 2.0,
+            ROLLER_WIDTH + 0.2,
+            Vector(wheel_x, support_y + 2.3, wheel_z),
+            Vector(0, 1, 0),
+        )
+        roller_shapes.append(outer.cut(inner).removeSplitter())
+
+        # Visual metal axle reference only; purchase suitable M3 screws/shoulder bolts.
+        axle_shapes.append(make_cylinder(
+            ROLLER_AXLE_DIAMETER / 2.0,
+            CARRIAGE_DEPTH + 1.6,
+            Vector(wheel_x, support_y + 2.2, wheel_z),
+            Vector(0, 1, 0),
+        ))
+        axle_shapes.append(make_cylinder(
+            2.5,
+            1.0,
+            Vector(wheel_x, carriage_y + CARRIAGE_DEPTH - 0.2, wheel_z),
+            Vector(0, 1, 0),
+        ))
+
+    add_feature(
+        carriage_group,
+        "RollersV3_{}".format(index),
+        "Four roller wheels {} - PRINT CANDIDATE, hardware fit not validated".format(index),
+        Part.makeCompound(roller_shapes),
+        COLOR_ROLLER,
+    )
+    add_feature(
+        carriage_group,
+        "RollerAxleReferencesV3_{}".format(index),
+        "M3 roller axle / screw references {} - METAL, DO NOT PRINT".format(index),
+        Part.makeCompound(axle_shapes),
+        COLOR_HARDWARE,
+    )
+
+    # Side locking screw reference and printable hand knob.
+    # A metal M4 bolt is captured by a hex pocket in the printed knob and threads
+    # into the stationary M4 nut trapped in the carriage body.
+    knob_x = center_x + CARRIAGE_WIDTH / 2.0 + 0.1
+    bolt_head_x = knob_x + 0.2
+    screw_length = bolt_head_x - lock_contact_x
+    screw_shaft = make_cylinder(
+        LOCK_SCREW_DIAMETER / 2.0,
+        screw_length,
+        Vector(lock_contact_x, lock_y, lock_z),
+        Vector(1, 0, 0),
+    )
+    screw_head = make_hex_prism_x(
+        bolt_head_x,
+        LOCK_NUT_THICKNESS,
+        lock_y,
+        lock_z,
+        LOCK_NUT_AF,
+    )
+    add_feature(
+        carriage_group,
+        "LockingScrewReferenceV3_{}".format(index),
+        "M4 bolt shaft and hex head reference {} - METAL, DO NOT PRINT".format(index),
+        Part.makeCompound([screw_shaft, screw_head]),
+        COLOR_HARDWARE,
+    )
+
+    knob = make_cylinder(
+        LOCK_KNOB_DIAMETER / 2.0,
+        LOCK_KNOB_WIDTH,
+        Vector(knob_x, lock_y, lock_z),
+        Vector(1, 0, 0),
+    )
+    # Eight small axial ribs make the hand knob easier to grip visually.
+    grip_ribs = []
+    grip_radius = LOCK_KNOB_DIAMETER / 2.0 - 0.45
+    for grip_index in range(8):
+        angle = 2.0 * math.pi * grip_index / 8.0
+        grip_y = lock_y + grip_radius * math.cos(angle)
+        grip_z = lock_z + grip_radius * math.sin(angle)
+        grip_ribs.append(make_cylinder(
+            0.55,
+            LOCK_KNOB_WIDTH,
+            Vector(knob_x, grip_y, grip_z),
+            Vector(1, 0, 0),
+        ))
+    knob = knob.fuse(Part.makeCompound(grip_ribs))
+    knob = knob.cut(make_cylinder(
+        LOCK_SCREW_CLEARANCE / 2.0,
+        LOCK_KNOB_WIDTH + 0.2,
+        Vector(knob_x - 0.1, lock_y, lock_z),
+        Vector(1, 0, 0),
+    ))
+    knob = knob.cut(make_hex_prism_x(
+        bolt_head_x,
+        LOCK_NUT_THICKNESS,
+        lock_y,
+        lock_z,
+        LOCK_NUT_AF + 0.2,
+    )).removeSplitter()
+    add_feature(
+        carriage_group,
+        "ThumbKnobV3_{}".format(index),
+        "Printed side thumb knob with captive M4 bolt-head pocket {} - PRINT CANDIDATE".format(index),
+        knob,
+        COLOR_KNOB,
+    )
+
+    nut_reference = make_hex_prism_x(
+        center_x + CARRIAGE_WIDTH / 2.0 - LOCK_NUT_THICKNESS - 0.2,
+        LOCK_NUT_THICKNESS,
+        lock_y,
+        lock_z,
+        LOCK_NUT_AF,
+    )
+    add_feature(
+        carriage_group,
+        "LockingNutReferenceV3_{}".format(index),
+        "M4 hex nut reference {} - METAL, DO NOT PRINT".format(index),
+        nut_reference,
+        COLOR_HARDWARE,
+    )
+
+    # A small pressure shoe is shown at the contact side of the right-hand guide.
+    pressure_pad = Part.makeBox(
+        1.0,
+        3.2,
+        3.2,
+        Vector(
+            center_x + RAIL_CENTER_OFFSET_X + RAIL_WIDTH / 2.0,
+            lock_y - 1.6,
+            lock_z - 1.6,
+        ),
+    )
+    add_feature(
+        carriage_group,
+        "LockingPressurePadV3_{}".format(index),
+        "Locking pressure shoe {} - material/hardware to be selected".format(index),
+        pressure_pad,
+        COLOR_HARDWARE,
+    )
+
+    # -------------------------------------------------------------------------
+    # FlexiForce A301 sensor and holder.
+    # The sensor is turned 180 degrees in its own plane: its rounded sensing end
+    # is near the bottom, while its two pins and wire stubs point upward. This
+    # keeps the full 25.4 mm film + 6 mm pins within the 40 mm upright wall while
+    # preserving the existing finger contact height.
+    # -------------------------------------------------------------------------
+    sensor_mount_y = carriage_y + CARRIAGE_DEPTH
+    a301_body_bottom_z = sensor_center_z - A301_ACTIVE_CENTER_FROM_ROUNDED_END
+    a301_body_top_z = a301_body_bottom_z + A301_BODY_LENGTH
+    a301_backer_width = A301_BODY_WIDTH + 2.0 * A301_BACKER_SIDE_MARGIN
+    a301_backer_front_y = sensor_mount_y + A301_BACKER_DEPTH
+    a301_film_y = a301_backer_front_y
+    a301_film_front_y = a301_film_y + A301_FILM_THICKNESS
+
+    # Flat printed backing plate behind the entire sensor film. Its surface
+    # supports the circular sensing area so the film is not left spanning a hole.
+    mount_backer = Part.makeBox(
+        a301_backer_width,
+        A301_BACKER_DEPTH,
+        A301_BODY_LENGTH,
+        Vector(
+            center_x - a301_backer_width / 2.0,
+            sensor_mount_y,
+            a301_body_bottom_z,
+        ),
+    )
+
+    # Visible transverse protection bar, matching the user's red-marked region:
+    # it crosses the complete sensor width and covers the upper 4.0 mm of the
+    # non-sensitive terminal end. A 0.40 mm nominal slot in front of the film
+    # provides clearance for sliding the thin sensor down from the open top.
+    # This clearance is a prototype value; FDM dimensional tolerance must be
+    # checked. The two short end lands occupy only the margins outside the
+    # sensor body and connect the bar to the backing plate. No long side rails
+    # or lower retaining bar are added.
+    top_bar_z = (
+        a301_body_top_z
+        - A301_TOP_BAR_TOP_CLEARANCE
+        - A301_TOP_BAR_HEIGHT
+    )
+    top_bar_y = a301_film_front_y + A301_SLIDE_CLEARANCE
+    top_bar = Part.makeBox(
+        a301_backer_width,
+        A301_TOP_BAR_DEPTH,
+        A301_TOP_BAR_HEIGHT,
+        Vector(
+            center_x - a301_backer_width / 2.0,
+            top_bar_y,
+            top_bar_z,
+        ),
+    )
+    anchor_y = a301_backer_front_y - 0.05
+    anchor_depth = top_bar_y + A301_TOP_BAR_DEPTH - anchor_y
+    left_anchor = Part.makeBox(
+        A301_BACKER_SIDE_MARGIN,
+        anchor_depth,
+        A301_TOP_BAR_HEIGHT,
+        Vector(
+            center_x - A301_BODY_WIDTH / 2.0 - A301_BACKER_SIDE_MARGIN,
+            anchor_y,
+            top_bar_z,
+        ),
+    )
+    right_anchor = Part.makeBox(
+        A301_BACKER_SIDE_MARGIN,
+        anchor_depth,
+        A301_TOP_BAR_HEIGHT,
+        Vector(
+            center_x + A301_BODY_WIDTH / 2.0,
+            anchor_y,
+            top_bar_z,
+        ),
+    )
+    active_relief_radius = A301_SENSING_AREA_DIAMETER / 2.0 + 0.15
+    active_relief = Part.makeCylinder(
+        active_relief_radius,
+        A301_TOP_BAR_DEPTH + 2.0,
+        Vector(center_x, top_bar_y - 1.0, sensor_center_z),
+        Vector(0, 1, 0),
+    )
+    top_bar = top_bar.cut(active_relief)
+    upper_retainer = top_bar.fuse(left_anchor).fuse(right_anchor)
+    sensor_mount = mount_backer.fuse(upper_retainer).removeSplitter()
+    add_feature(
+        carriage_group,
+        "SensorMountV3_{}".format(index),
+        "A301 backing with visible transverse upper protection bar {} - PRINT CANDIDATE, validate fit".format(index),
+        sensor_mount,
+        COLOR_SENSOR_MOUNT,
+    )
+
+    # Actual-size film outline: rounded sensing end at the bottom, long body and
+    # terminal end at the top. The upper rectangular section overlaps the round
+    # end to create a single thin-film shape with a semicircular lower tip.
+    rounded_end = make_cylinder(
+        A301_BODY_WIDTH / 2.0,
+        A301_FILM_THICKNESS,
+        Vector(center_x, a301_film_y, sensor_center_z),
+        Vector(0, 1, 0),
+    )
+    straight_length = A301_BODY_LENGTH - A301_BODY_WIDTH / 2.0
+    straight_body = Part.makeBox(
+        A301_BODY_WIDTH,
+        A301_FILM_THICKNESS,
+        straight_length,
+        Vector(
+            center_x - A301_BODY_WIDTH / 2.0,
+            a301_film_y,
+            sensor_center_z,
+        ),
+    )
+    a301_film = rounded_end.fuse(straight_body).removeSplitter()
+    add_feature(
+        carriage_group,
+        "A301FilmV3_{}".format(index),
+        "Tekscan FlexiForce A301 film 14 x 25.4 x 0.203 mm {} - REFERENCE ONLY, do not print".format(index),
+        a301_film,
+        COLOR_SENSOR_REFERENCE,
+        transparency=12,
+    )
+
+    # Front-face graphic: dark annulus marks the published Ø9.53 mm sensing area.
+    sensing_radius = A301_SENSING_AREA_DIAMETER / 2.0
+    active_center_radius = sensing_radius - 0.38
+    ring_outer = make_cylinder(
+        sensing_radius,
+        0.07,
+        Vector(center_x, a301_film_front_y + 0.015, sensor_center_z),
+        Vector(0, 1, 0),
+    )
+    ring_inner = make_cylinder(
+        active_center_radius,
+        0.09,
+        Vector(center_x, a301_film_front_y + 0.005, sensor_center_z),
+        Vector(0, 1, 0),
+    )
+    active_ring = ring_outer.cut(ring_inner).removeSplitter()
+    active_center = make_cylinder(
+        active_center_radius,
+        0.035,
+        Vector(center_x, a301_film_front_y + 0.015, sensor_center_z),
+        Vector(0, 1, 0),
+    )
+    add_feature(
+        carriage_group,
+        "A301SensingRingV3_{}".format(index),
+        "A301 sensing area outline Ø9.53 mm {} - visual reference".format(index),
+        active_ring,
+        COLOR_SENSOR_ACTIVE,
+    )
+    add_feature(
+        carriage_group,
+        "A301SensingCenterV3_{}".format(index),
+        "A301 active surface {} - direct finger contact, no pressure button".format(index),
+        active_center,
+        COLOR_SENSOR_ACTIVE_CENTER,
+    )
+
+    # Two male square-pin placeholders: 2.54 mm center spacing and approx. 6 mm
+    # projection. The 0.64 mm square cross-section is only a visual proxy.
+    pin_shapes = []
+    pin_half = A301_PIN_SECTION / 2.0
+    pin_center_y = a301_film_y + A301_FILM_THICKNESS / 2.0
+    for pin_x in (
+        center_x - A301_PIN_SPACING / 2.0,
+        center_x + A301_PIN_SPACING / 2.0,
+    ):
+        pin_shapes.append(Part.makeBox(
+            A301_PIN_SECTION,
+            A301_PIN_SECTION,
+            A301_PIN_LENGTH,
+            Vector(
+                pin_x - pin_half,
+                pin_center_y - pin_half,
+                a301_body_top_z,
+            ),
+        ))
+    add_feature(
+        carriage_group,
+        "A301PinReferencesV3_{}".format(index),
+        "A301 two male pin references, pitch 2.54 mm, length approx. 6 mm {} - DO NOT PRINT".format(index),
+        Part.makeCompound(pin_shapes),
+        COLOR_SENSOR_PINS,
+    )
+
+    # Short insulated lead stubs make the installed sensor easier to understand.
+    # They are not a defined plug, strain relief or final cable route.
+    wire_shapes = []
+    pin_end_z = a301_body_top_z + A301_PIN_LENGTH
+    wire_radius = A301_WIRE_DIAMETER / 2.0
+    for pin_x, wire_color in (
+        (center_x - A301_PIN_SPACING / 2.0, COLOR_WIRE_RED),
+        (center_x + A301_PIN_SPACING / 2.0, COLOR_WIRE_BLACK),
+    ):
+        wire_shapes.append(make_cylinder(
+            wire_radius,
+            A301_WIRE_STUB_LENGTH,
+            Vector(pin_x, pin_center_y, pin_end_z),
+            Vector(0, 0, 1),
+        ))
+    add_feature(
+        carriage_group,
+        "A301WireStubRedV3_{}".format(index),
+        "A301 lead stub Ø1.24 mm {} - visual reference only".format(index),
+        wire_shapes[0],
+        COLOR_WIRE_RED,
+    )
+    add_feature(
+        carriage_group,
+        "A301WireStubBlackV3_{}".format(index),
+        "A301 lead stub Ø1.24 mm {} - visual reference only".format(index),
+        wire_shapes[1],
+        COLOR_WIRE_BLACK,
+    )
+
+# -----------------------------------------------------------------------------
+# Finger references - retained for visual context only, not for printing.
+# -----------------------------------------------------------------------------
+hand_group = add_group("FingerReference", "REFERENCE ONLY - schematic fingers, do not print", assembly)
+hand_z = BASE_THICKNESS + SENSOR_CENTER_HEIGHT
+sensor_y = (
+    support_y
+    + SUPPORT_THICKNESS / 2.0
+    + CARRIAGE_DEPTH
+    + A301_BACKER_DEPTH
+    + A301_FILM_THICKNESS
+)
+index_y = sensor_y + FINGER_RADIUS
+middle_y = support_y - SUPPORT_THICKNESS / 2.0 - FINGER_RADIUS
+finger_root_x = (base_length - 90.0) / 2.0 + 90.0
+
+for name, label, center_y, length in (
+    ("IndexFinger", "Index finger - sensor contact reference", index_y, 75.0),
+    ("MiddleFinger", "Middle finger reference", middle_y, 82.0),
+    ("RingFinger", "Ring finger reference", middle_y - 17.0, 76.0),
+    ("LittleFinger", "Little finger reference", middle_y - 34.0, 65.0),
+):
+    finger_group = add_group(name + "AssemblyV3", label, hand_group)
+    tip_x = finger_root_x - length
+    dip_x = tip_x + length * DIP_FROM_TIP
+    pip_x = tip_x + length * PIP_FROM_TIP
+    segments = (
+        (tip_x, dip_x - JOINT_RADIUS),
+        (dip_x + JOINT_RADIUS, pip_x - JOINT_RADIUS),
+        (pip_x + JOINT_RADIUS, finger_root_x - JOINT_RADIUS),
+    )
+    phalanges = [
+        make_cylinder(
+            FINGER_RADIUS,
+            end - start,
+            Vector(start, center_y, hand_z),
+            Vector(1, 0, 0),
+        )
+        for start, end in segments
+        if end > start
+    ]
+    add_feature(
+        finger_group,
+        name + "PhalangesV3",
+        "Schematic phalanges - reference only",
+        Part.makeCompound(phalanges),
+        COLOR_FINGER,
+    )
+    joints = [
+        Part.makeSphere(JOINT_RADIUS, Vector(x, center_y, hand_z))
+        for x in (dip_x, pip_x, finger_root_x)
+    ]
+    add_feature(
+        finger_group,
+        name + "JointMarkersV3",
+        "DIP, PIP and MCP markers - reference only",
+        Part.makeCompound(joints),
+        COLOR_JOINT,
+    )
+
+# Finish the document and frame the assembly.
+doc.recompute()
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
+
+App.Console.PrintMessage("\nPX-HAND V3 A301 upper protection bar preview created.\n")
+App.Console.PrintMessage("This is a preliminary mechanical concept, not a print-ready release.\n")
+App.Console.PrintMessage("Base thickness and hole diameter entered from user measurements; hole pitch remains provisional.\n")
+App.Console.PrintMessage("A301 film, active area, pins and wire stubs are reference geometry only - do not print.\n")
+App.Console.PrintMessage("A301 holder includes a visible transverse upper protection bar; sensing circle and long side edges remain open.\n")
+App.Console.PrintMessage("Rear cable channel has 16.0 mm clear width; front carriage guides remain unchanged.\n")
+App.Console.PrintMessage("Print candidates: reinforced support body, carriage body, rollers, thumb knob and A301 holder.\n")
+App.Console.PrintMessage("Metal references (do not print): roller axles and locking screws.\n")
+App.Console.PrintMessage("Reference-only parts (do not print): existing base, schematic fingers and A301 electrical sensor.\n")
+App.Console.PrintMessage("Save the resulting FreeCAD document as PXHandFixtureV3.FCStd after inspection.\n\n")
