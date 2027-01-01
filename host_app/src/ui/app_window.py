@@ -369,9 +369,8 @@ class PxHandAppWindow:
                 formatted = [f"{name} | {addr}" for name, addr in devices]
                 self._root.after(0, lambda: self._on_ble_scan_done(formatted))
             except Exception as exc:
-                self._root.after(
-                    0, lambda: self._status_var.set(f"BLE Scan error: {exc}")
-                )
+                error_msg = f"BLE Scan error: {exc}"
+                _ = self._root.after(0, self._status_var.set, error_msg)
 
         threading.Thread(target=_worker, daemon=True).start()
 
