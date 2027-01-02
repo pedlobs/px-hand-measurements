@@ -1,124 +1,146 @@
 # PX Hand Measurements
 
-PX Hand Measurements is a prototype for acquiring hand sensor data. The repository currently contains STM32 firmware, an incomplete Python desktop application, KiCad board-design files, and a NestJS starter project.
+PX Hand Measurements is a prototype for acquiring hand sensor data. The repository currently contains STM32 firmware, a Python desktop application, and KiCad board-design files.
 
-> **Current status:** the firmware and Python application are not yet integrated into a working end-to-end workflow. In particular, the firmware's serial output format is not accepted by the Python serial parser, and the desktop application's UI and some referenced types/configuration are incomplete.
+> **Current status:** the BLE batches sent by the firmware have the size and layout that the desktop application decodes. The USB CDC output is binary, which the application's serial parser does not decode, so the USB path does not work end to end.
 
 ## Overview
 
-The diagram below shows the intended measurement flow and the current implementation boundary. Solid arrows indicate data the firmware emits; dashed arrows are the intended host-app path, which is not yet functional end to end.
+The diagram below shows the measurement flow.
 
 ```text
 Sensors / analog circuit
           |
           v
-STM32WB55 firmware
-  ADC: C0-C3; PWM outputs
+STM32WB55 firmware (ADC: C0-C3; PWM outputs)
           |
-          | USB CDC: "C0=... C1=... C2=... C3=..."
-          v
-      USB serial
-          |
-          | - - - format mismatch: SerialWorker does not parse C0=... lines
-          v
-host_app / SerialWorker - - -> telemetry queue - - -> Tkinter UI [incomplete]
-                                                       |
-                                                       | intended capture
-                                                       v
-                                                 DataLogger
-                                                       |
-                                                       | .xlsx
-                                                       v
-                                                 DataMerger
-                                                       |
-                                                       v
-                                               consolidated .csv
+          |-- BLE, 240-byte batches ------> BleWorker ------------------+
+          |                                                             |
+          '-- USB CDC, 128-byte batches     SerialWorker / simulation --+
+              (binary: not decoded by                                   |
+               SerialWorker)                                            |
+                                   +------------------------------------+
+                                   |                   |
+                                   v                   v
+                              DataLogger           Tkinter UI
+                                   |
+                                   | .xlsx
+                                   v
+                              DataMerger ---> consolidated .csv
 
 hardware/kicad_project: schematic and PCB for the electronics
 hardware/freecad: mechanical prototype macro
-API-Testing--main: NestJS starter configuration, not an implemented API
 ```
-
-The host application's serial, UI, logging, and consolidation pieces are not currently integrated into a working workflow.
 
 ## Repository structure
 
 | Path | Contents |
 | --- | --- |
-| `4_sensors_4_led_working/UART_Example/` | STM32CubeIDE/CubeMX project for the STM32WB55 |
-| `4_sensors_4_led_working/UART_Example/Core/Src/main.c` | ADC acquisition, USB CDC output, and PWM updates |
-| `4_sensors_4_led_working/UART_Example/UART_Example.ioc` | STM32CubeMX peripheral and pin configuration |
+| `firmware/Firmware_Projet_HAND/` | STM32CubeIDE/CubeMX project for the STM32WB55 |
+| `firmware/Firmware_Projet_HAND/Core/Src/main.c` | ADC acquisition, USB CDC and BLE batching, and PWM updates |
+| `firmware/Firmware_Projet_HAND/STM32_WPAN/App/` | BLE application code |
+| `firmware/Firmware_Projet_HAND/Firmware_Projet_HAND.ioc` | STM32CubeMX peripheral and pin configuration |
+| `host_app/README.md` | Desktop application setup and usage |
+| `host_app/docs/architecture.md` | Desktop application architecture |
+| `host_app/docs/data-formats.md` | Desktop application data formats |
 | `host_app/src/main.py` | Python desktop application entry point using Tkinter |
 | `host_app/src/config.py` | Serial, hardware, and UI configuration dataclasses |
 | `host_app/src/models/telemetry.py` | Telemetry data model |
 | `host_app/src/services/serial_worker.py` | Serial-port reading, parsing, and simulated telemetry |
 | `host_app/src/services/data_logger.py` | Excel capture service |
 | `host_app/src/services/data_merger.py` | Excel-to-CSV consolidation service |
-| `host_app/requirements.txt` | Python dependency file; currently empty |
+| `host_app/requirements.txt` | Python dependency file |
 | `hardware/kicad_project/` | KiCad schematic, PCB layout, and project |
 | `hardware/freecad/px_hand_fixture.FCMacro` | FreeCAD macro for a provisional mechanical fixture model |
 | `hardware/freecad/px_hand_fixture_v2.FCMacro` | FreeCAD macro for three independent vertical sensor supports |
 | `hardware/kicad_project/pcb projet-backups/` | KiCad board backups |
-| `API-Testing--main/API-Testing--main/` | NestJS project configuration; no application source is currently present |
-
-Generated STM32 build files are under `4_sensors_4_led_working/UART_Example/Debug/`. Treat them as build outputs rather than the primary source to edit.
 
 ## STM32 firmware
 
-The firmware project targets the **STM32WB55RGVx** and is configured for STM32CubeWB **V1.23.0**. Its `.ioc` file configures ADC1 for four conversions:
+The firmware project is in `firmware/Firmware_Projet_HAND/` and targets the **STM32WB55RGVx**. TIM16 triggers ADC1 with DMA to sample four channels at a nominal 5 kHz:
 
-| Firmware label | MCU pin | ADC channel |
+| Firmware label | ADC input | ADC pin | PWM output | PWM pin |
+| --- | --- | --- | --- | --- |
+| `C0` | `ADC1_IN1` | `PC0` | `TIM1_CH1` | `PA8` |
+| `C1` | `ADC1_IN2` | `PC1` | `TIM1_CH2N` | `PB8` |
+| `C2` | `ADC1_IN3` | `PC2` | `TIM2_CH1` | `PA15` |
+| `C3` | `ADC1_IN5` | `PA0` | `TIM2_CH4` | `PA3` |
+
+Samples are sent in binary, as little-endian `uint16` values in the order `C0, C1, C2, C3`:
+
+| Link | Samples per batch | Batch size |
 | --- | --- | --- |
-| `C0` | `PC0` | 1 |
-| `C1` | `PC1` | 2 |
-| `C2` | `PA0` | 5 |
-| `C3` | `PA1` | 6 |
+| BLE (`Force_Data` notifications, while subscribed) | 30 | 240 bytes |
+| USB CDC | 16 | 128 bytes |
 
-The firmware sends one text line over USB CDC approximately every 200 ms, for example:
-
-```text
-C0=2345  C1=2301  C2=2198  C3=2450
-```
-
-It also updates four PWM channels from the ADC readings. The output pins and peripheral configuration are recorded in `UART_Example.ioc`.
+The firmware also updates four PWM outputs from the ADC readings about every 50 ms. An output stays off for readings up to 2000.
 
 ### Build and flash
 
 1. Install **STM32CubeIDE** and the matching STM32WB firmware package.
-2. Open `4_sensors_4_led_working/UART_Example/` as an existing STM32CubeIDE project.
+2. Open `firmware/Firmware_Projet_HAND/` as an existing STM32CubeIDE project.
 3. Check the target and build settings, then build in the IDE.
 4. Connect the board and flash it using the procedure for your board and programmer.
 
-The checked-in `Debug` build files may include environment-specific settings. Use STM32CubeIDE to regenerate or configure the build for your machine rather than assuming the generated makefile is portable.
-
 ## Python desktop application
 
-The Python application is under `host_app/` and is structured as a Tkinter desktop app with serial and data services. Its current source includes:
+`host_app/` contains a Tkinter desktop application, currently an MVP, that receives the four sensor channels (C0–C3), displays them live, records trials to an Excel workbook and summarizes the workbook into a CSV file. Setup and usage instructions are in [the host application README](host_app/README.md). See also its [architecture](host_app/docs/architecture.md) and [data formats](host_app/docs/data-formats.md) documents.
 
-- Serial port enumeration and reading at a configurable baud rate (default `115200`).
-- A parser for JSON telemetry (`s`/`sensors` and optional `l`/`leds` fields) and whitespace-separated numeric readings.
-- A simulation mode that generates four sensor and four LED values.
-- Services intended to save capture samples to `.xlsx` and consolidate spreadsheets into a semicolon-separated CSV.
+### Features
 
-The data logger's legacy spreadsheet columns are:
+| Area | What it does |
+| --- | --- |
+| UART | Reads one sample per line at a configurable baud rate (default `115200`), as JSON (`s`/`sensors`, optional `l`/`leds`) or as numbers separated by spaces, commas or semicolons. It can also send text commands to the board. |
+| Bluetooth LE | Scans for and connects to the board (default name `HAND_SENSOR`), then receives notifications from characteristic `00000000-8e22-4541-9d4c-21edae82ed19`. |
+| Simulation | Generates four phase-shifted sine waves, so the application can run without hardware. |
+| Live view | Shows current values, threshold indicators (`>= 2048` unless the UART data provides LED states) and a rolling plot per channel (10-second window, limited to the latest 2,000 points). |
+| Trial capture | Records with play, pause, resume and stop, tagging samples with subject and trial metadata. Each workbook holds a single subject. A failed save keeps the samples for retry. |
+| Consolidation | Computes average, minimum and maximum per channel from the active workbook. |
+
+Each BLE packet is 240 bytes: 30 frames of `C0, C1, C2, C3`, encoded as little-endian `uint16`.
+
+### Recorded data
+
+The workbook has one row per sample:
 
 ```text
-Timestamp, Name, DOB, Age, Description, Movement, Finger, C0, C1, C2, C3
+Timestamp, Name, DOB, Age, Description, Movement, Finger, Sensor Position, C0, C1, C2, C3
 ```
 
-The merger groups records by movement and finger. It uses `C3` for `Push` and `Pull`; for other movement values it calculates statistics for `C0`, `C1`, and `C2`.
+`Push` and `Pull` record only `C3`; all other movements record `C0`, `C1` and `C2`. Unused channels are written as `-`.
 
-### Current implementation gaps
+The summary is a semicolon-separated CSV grouped by movement, finger and sensor position. `C0`, `C1` and `C2` are reported as phalanges 1, 2 and 3; `C3` is reported with phalange `-`.
 
-The desktop application is **not currently runnable as a complete application**:
+### Architecture
 
-- `host_app/src/ui/app_window.py` is empty, although `main.py` imports `PxHandAppWindow` from it.
-- The logger and merger import `LoggingConfig`, which is not defined in `host_app/src/config.py`.
-- The logger imports `TrialMetadata`, which is not defined in `host_app/src/models/telemetry.py`.
-- `host_app/requirements.txt` is empty, although the services import third-party packages such as `pyserial`, `openpyxl`, and `pandas`.
-- The firmware emits labeled values such as `C0=2345`, but `SerialWorker` currently parses JSON or whitespace-separated numbers. The firmware's current output therefore will not be parsed by that worker.
+| Module (under `host_app/src/`) | Responsibility |
+| --- | --- |
+| `main.py` | Entry point |
+| `config.py` | Serial, BLE, hardware, logging and UI settings |
+| `models/telemetry.py` | Sample and trial metadata models |
+| `services/serial_worker.py` | UART reading, parsing and simulation |
+| `services/ble_worker.py` | BLE connection and packet decoding |
+| `services/data_logger.py` | Capture state machine and `.xlsx` persistence |
+| `services/data_merger.py` | Workbook-to-CSV consolidation |
+| `ui/app_window.py` | Main window |
+| `ui/live_sensor_plot.py` | Rolling time-series plot |
 
-These items need to be resolved before documenting a supported run command or end-to-end data-capture workflow. The app code should be treated as an incomplete prototype, not a released workflow.
+```text
+SerialWorker / BleWorker --+--> DataLoggerService (every sample, while recording)
+                           +--> bounded queue --> Tkinter UI (polled every 30 ms)
+```
+
+Data acquisition and workbook saving run in background threads. The logger receives samples before the UI queue, so samples dropped by a slow interface are still recorded.
+
+Automated tests in `host_app/tests/` cover the capture cycle, retry after a failed save, CSV consolidation and the plot's time window. The scripts in `host_app/tests/BLE/` are manual checks that require hardware.
+
+### Current limitations
+
+- The serial parser reads text lines and does not decode the binary batches that the firmware sends over USB.
+- At 5 kHz, the live plot's 2,000 points cannot fill its 10-second window, and one Excel worksheet holds only about 3.5 minutes of samples.
+- Batches carry no sequence number, so the application cannot detect lost data.
+- `Timestamp` is when the computer processed the sample, not when the board acquired it. The 30 frames of a BLE packet get nearly identical timestamps.
+- Samples are held in memory until the capture is stopped, so an application crash loses the capture in progress.
 
 ## KiCad board design
 
@@ -151,7 +173,3 @@ The macro's dimensions are constants near the top of the file. The generated sol
 `hardware/freecad/px_hand_fixture_v2.FCMacro` is a separate concept that keeps the same perforated base and finger references but replaces the horizontal wall with three independent vertical boards. Each board is 12 x 4 x 40 mm above the base, has one 2.2 mm locating peg for a base hole, and carries one 8 x 8 x 4 mm sensor placeholder on illustrative vertical rails.
 
 Use **Edit > Transform** on a `Vertical support` group to reposition the whole support, including its sensor, at another hole. Use Transform on its nested `Sensor carriage` group to adjust the sensor vertically. These movements are manual and unconstrained: align the peg with a hole, keep the carriage on the rails, and check for collisions with the base, other supports, and fingers. The 10 mm tall carriage fits within the 40 mm rails when its center is 5–35 mm above the base. The model does not demonstrate a functional sliding or locking mechanism, stability with a single peg, or compatibility with every finger size or movement; those details and the actual sensor dimensions require design and physical validation.
-
-## NestJS starter project
-
-`API-Testing--main/API-Testing--main/` contains NestJS configuration and package manifests, but no `src/` or test directory is present in the current repository tree. It is not currently an implemented measurement API.
